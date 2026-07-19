@@ -1,0 +1,665 @@
+<div class="container-fluid">
+  <h2 class="mb-4">Attendance</h2>
+
+  <div id="attendanceChurchSelectorWrap" class="mb-3" style="display:none;">
+    <label class="form-label small">Viewing Church</label>
+    <select id="attendanceChurchSelector" class="form-select" style="max-width:320px;" onchange="onAttendanceChurchChange()"></select>
+  </div>
+
+  <!-- MEMBER SELF CHECK-IN VIEW -->
+  <div id="memberAttendanceView" style="display:none;">
+    <div class="card mb-3">
+      <div class="card-body">
+        <h5 class="card-title mb-3">This Week's Services</h5>
+        <div id="memberServicesList"></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-body">
+        <h5 class="card-title mb-3">My Attendance History</h5>
+        <table class="table table-sm">
+          <thead><tr><th>Date</th><th>Service</th></tr></thead>
+          <tbody id="memberHistoryTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- STAFF VIEW -->
+  <div id="staffAttendanceView" class="row" style="display:none;">
+    <div class="col-lg-7 mb-3">
+      <div class="card mb-3">
+        <div class="card-body">
+          <div id="activeWindowBanner" class="alert alert-success d-flex justify-content-between align-items-center" style="display:none;">
+            <span id="activeWindowText"></span>
+            <span class="badge bg-light text-success" id="activeWindowCountdown"></span>
+          </div>
+          <h5 class="card-title mb-3">This Week's Services</h5>
+          <div id="todaysServicesList"></div>
+        </div>
+      </div>
+
+      <div class="card" id="checkinCard" style="display:none;">
+        <div class="card-body">
+          <h5 class="card-title" id="checkinTitle">Attendance</h5>
+          <input type="text" id="memberSearchBox" class="form-control mb-3" placeholder="Search members...">
+          <div id="checkinList" style="max-height: 400px; overflow-y:auto;"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Templates + windows + history -->
+    <div class="col-lg-5">
+      <div class="card mb-3">
+        <div class="card-body">
+          <h5 class="card-title mb-3">Recurring Services</h5>
+          <div class="row g-2 mb-3" id="addTemplateRow" style="display:none;">
+            <div class="col-6"><input type="text" id="templateName" class="form-control form-control-sm" placeholder="e.g. Sunday Service"></div>
+            <div class="col-3">
+              <select id="templateDay" class="form-select form-select-sm">
+                <option value="0">Sun</option><option value="1">Mon</option><option value="2">Tue</option>
+                <option value="3">Wed</option><option value="4">Thu</option><option value="5">Fri</option><option value="6">Sat</option>
+              </select>
+            </div>
+            <div class="col-3"><input type="time" id="templateTime" class="form-control form-control-sm"></div>
+          </div>
+          <button class="btn btn-sm btn-primary w-100 mb-3" id="addTemplateBtn" style="display:none;" onclick="handleCreateTemplate(this)">Add Recurring Service</button>
+          <div id="attendanceViewOnlyNote" class="text-muted small mb-2" style="display:none;">You have view-only access to attendance. Only a Secretary can add or remove services and mark attendance.</div>
+          <table class="table table-sm">
+            <thead><tr><th>Name</th><th>Day</th><th>Time</th><th></th></tr></thead>
+            <tbody id="templatesTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card mb-3" id="attendanceWindowsCard" style="display:none;">
+        <div class="card-body">
+          <h5 class="card-title mb-2">Self Check-in Windows</h5>
+          <p class="text-muted small">Opening a window lets members mark their own attendance for a few minutes — a popup appears automatically on their screen, wherever they are in the app. You can open a new window as many times as you like during the same service (e.g. 9:15 for 10 min, then 10:30 for 15 min).</p>
+          <table class="table table-sm">
+            <thead><tr><th>Opened</th><th>Service</th><th>Duration</th></tr></thead>
+            <tbody id="attendanceWindowsTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-body">
+          <h5 class="card-title mb-3">Attendance History</h5>
+          <table class="table table-sm">
+            <thead><tr><th>Date</th><th>Service</th><th>Present</th></tr></thead>
+            <tbody id="historyTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Open Attendance Window Modal (Secretary / Super Admin only) -->
+<div class="modal fade" id="openWindowModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Open Self Check-in Window</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="openWindowServiceId">
+        <p class="mb-2">Service: <strong id="openWindowServiceName"></strong></p>
+        <label class="form-label small">Open for how many minutes?</label>
+        <input type="number" id="openWindowDuration" class="form-control" min="1" max="180" value="10">
+        <p class="text-muted small mt-2 mb-0">Every member with the app open will get a popup with a "Mark Attendance" button until this window expires.</p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-primary" onclick="confirmOpenWindow(this)">Open Window</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const pageAtLoad = 'attendance';
+    const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+    const S = window.__attendanceState = window.__attendanceState || {
+      loaded: false,
+      templates: [],
+      todaysServices: [],
+      history: [],
+      selectedChurchId: null,
+      superAdminChurches: []
+    };
+
+    let allMembersForCheckin = [];
+    let currentServiceId = null;
+    let currentAttendedIds = new Set();
+    let canManageAttendance = false;
+    let isMember = false;
+    let openWindowModalInstance = null;
+    let windowBannerTimerId = null;
+
+    // ---------- Member self check-in state ----------
+    let memberServices = [];
+    let memberActiveWindow = null;
+    let memberWindowTimerId = null;
+
+    function isSuperAdmin() { return window.currentUser.role === 'SUPER_ADMIN'; }
+    function targetChurchId() { return isSuperAdmin() ? S.selectedChurchId : undefined; }
+
+    function init_attendance() {
+      isMember = (window.currentUser.role === 'MEMBER');
+
+      document.getElementById('memberAttendanceView').style.display = isMember ? 'block' : 'none';
+      document.getElementById('staffAttendanceView').style.display = isMember ? 'none' : 'flex';
+
+      if (isMember) {
+        loadMemberAttendanceView();
+        startMemberWindowTicker();
+        return;
+      }
+
+      canManageAttendance = (window.currentUser.role === 'SECRETARY' || window.currentUser.role === 'SUPER_ADMIN');
+      openWindowModalInstance = new bootstrap.Modal(document.getElementById('openWindowModal'));
+
+      document.getElementById('addTemplateRow').style.display = canManageAttendance ? '' : 'none';
+      document.getElementById('addTemplateBtn').style.display = canManageAttendance ? '' : 'none';
+      document.getElementById('attendanceViewOnlyNote').style.display = canManageAttendance ? 'none' : 'block';
+      document.getElementById('attendanceWindowsCard').style.display = canManageAttendance ? 'block' : 'none';
+
+      document.getElementById('memberSearchBox').oninput = function () {
+        renderCheckinList(this.value.trim().toLowerCase());
+      };
+
+      document.getElementById('checkinCard').style.display = 'none';
+      currentServiceId = null;
+
+      startWindowBannerTicker();
+
+      if (isSuperAdmin()) {
+        document.getElementById('attendanceChurchSelectorWrap').style.display = 'block';
+        if (S.superAdminChurches.length) {
+          populateChurchSelector();
+          if (S.loaded) { renderAll(); if (canManageAttendance) loadAttendanceWindows(); return; }
+          loadAllAttendanceData();
+        } else {
+          loadSuperAdminChurches();
+        }
+        return;
+      }
+
+      if (S.loaded) { renderAll(); if (canManageAttendance) loadAttendanceWindows(); return; }
+      loadAllAttendanceData();
+    }
+
+    function renderAll() {
+      renderTemplates();
+      renderTodaysServices();
+      renderHistory();
+    }
+
+    // ---------- Super Admin church selector ----------
+
+    function loadSuperAdminChurches() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.superAdminChurches = res.data.filter(c => c.Status !== 'DELETED');
+          if (!S.selectedChurchId && S.superAdminChurches.length) S.selectedChurchId = S.superAdminChurches[0].ChurchID;
+          populateChurchSelector();
+          loadAllAttendanceData();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetChurches(localStorage.getItem(SESSION_KEY));
+    }
+
+    function populateChurchSelector() {
+      const sel = document.getElementById('attendanceChurchSelector');
+      sel.innerHTML = S.superAdminChurches.map(c => `<option value="${c.ChurchID}">${c.Name}</option>`).join('');
+      sel.value = S.selectedChurchId || '';
+    }
+
+    function onAttendanceChurchChange() {
+      S.selectedChurchId = document.getElementById('attendanceChurchSelector').value;
+      S.loaded = false;
+      document.getElementById('checkinCard').style.display = 'none';
+      loadAllAttendanceData();
+      if (canManageAttendance) loadAttendanceWindows();
+    }
+
+    function loadAllAttendanceData() {
+      loadTemplates();
+      loadTodaysServices();
+      loadHistory();
+      if (canManageAttendance) loadAttendanceWindows();
+    }
+
+    function renderTemplates() {
+      const tbody = document.getElementById('templatesTableBody');
+      tbody.innerHTML = '';
+      S.templates.forEach(t => {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td>${t.Name}</td>
+          <td>${DAY_NAMES[parseInt(t.DayOfWeek, 10)]}</td>
+          <td>${t.Time || '-'}</td>
+          <td>${canManageAttendance ? `<button class="btn btn-sm btn-outline-danger" onclick="handleDeactivateTemplate('${t.TemplateID}', this)">Remove</button>` : ''}</td>
+        `;
+        tbody.appendChild(row);
+      });
+    }
+
+    function loadTemplates() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.templates = res.data;
+          renderTemplates();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetServiceTemplates(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handleCreateTemplate() {
+      const name = document.getElementById('templateName').value.trim();
+      const dayOfWeek = document.getElementById('templateDay').value;
+      const time = document.getElementById('templateTime').value;
+      if (!name) { showToast('Enter a service name', 'danger'); return; }
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Recurring service added!');
+          document.getElementById('templateName').value = '';
+          loadTemplates();
+          loadTodaysServices();
+        })
+        .withFailureHandler(handleApiError)
+        .apiCreateServiceTemplate(name, dayOfWeek, time, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handleDeactivateTemplate(templateId) {
+      if (!confirm('Remove this recurring service?')) return;
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          loadTemplates();
+          loadTodaysServices();
+        })
+        .withFailureHandler(handleApiError)
+        .apiDeactivateServiceTemplate(templateId, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function renderTodaysServices() {
+      const container = document.getElementById('todaysServicesList');
+      container.innerHTML = '';
+      if (S.todaysServices.length === 0) {
+        container.innerHTML = canManageAttendance
+          ? '<p class="text-muted small">No recurring services set up yet — add one on the right.</p>'
+          : '<p class="text-muted small">No recurring services set up yet.</p>';
+        return;
+      }
+      S.todaysServices.forEach(s => {
+        const row = document.createElement('div');
+        row.className = 'd-flex justify-content-between align-items-center border-bottom py-2';
+        const btnLabel = canManageAttendance ? 'Take Attendance' : 'View Attendance';
+        const openWindowBtn = canManageAttendance
+          ? `<button class="btn btn-sm btn-outline-success ms-2" onclick="openWindowModalFor('${s.ServiceID}', '${s.Name.replace(/'/g, "\\'")}')"><i class="bi bi-broadcast"></i> Open Window</button>`
+          : '';
+        row.innerHTML = `
+          <div><strong>${s.Name}</strong><div class="text-muted small">${s.Date} ${s.Time || ''}</div></div>
+          <div>
+            <button class="btn btn-sm btn-primary" onclick="openCheckin('${s.ServiceID}', '${s.Name.replace(/'/g, "\\'")}', '${s.Date}')">${btnLabel}</button>
+            ${openWindowBtn}
+          </div>
+        `;
+        container.appendChild(row);
+      });
+    }
+
+    function loadTodaysServices() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.todaysServices = res.data;
+          S.loaded = true;
+          renderTodaysServices();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetTodaysServices(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function openCheckin(serviceId, serviceName, date) {
+      currentServiceId = serviceId;
+      document.getElementById('checkinCard').style.display = 'block';
+      document.getElementById('checkinTitle').textContent = serviceName + ' — ' + date + (canManageAttendance ? '' : ' (view only)');
+      document.getElementById('memberSearchBox').value = '';
+
+      google.script.run
+        .withSuccessHandler(function (membersRes) {
+          if (!membersRes.success) { showToast(membersRes.error, 'danger'); return; }
+          allMembersForCheckin = membersRes.data;
+
+          google.script.run
+            .withSuccessHandler(function (attRes) {
+              if (!attRes.success) { showToast(attRes.error, 'danger'); return; }
+              currentAttendedIds = new Set(attRes.data.map(a => a.MemberID));
+              renderCheckinList('');
+            })
+            .withFailureHandler(handleApiError)
+            .apiGetServiceAttendance(serviceId, localStorage.getItem(SESSION_KEY), targetChurchId());
+        })
+        .withFailureHandler(handleApiError)
+        .apiGetMembers(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function renderCheckinList(filterText) {
+      const container = document.getElementById('checkinList');
+      container.innerHTML = '';
+      allMembersForCheckin
+        .filter(m => m.Name.toLowerCase().includes(filterText))
+        .forEach(m => {
+          const checked = currentAttendedIds.has(m.MemberID);
+          const row = document.createElement('div');
+          row.className = 'form-check py-1 border-bottom';
+          row.innerHTML = `
+            <input class="form-check-input" type="checkbox" id="chk-${m.MemberID}" ${checked ? 'checked' : ''} ${canManageAttendance ? '' : 'disabled'} onchange="toggleAttendance('${m.MemberID}', this.checked)">
+            <label class="form-check-label" for="chk-${m.MemberID}">${m.Name}</label>
+          `;
+          container.appendChild(row);
+        });
+    }
+
+    function toggleAttendance(memberId, isPresent) {
+      if (!canManageAttendance) return;
+      const token = localStorage.getItem(SESSION_KEY);
+      const call = isPresent ? 'apiMarkAttendance' : 'apiUnmarkAttendance';
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          if (isPresent) currentAttendedIds.add(memberId); else currentAttendedIds.delete(memberId);
+          loadHistory();
+        })
+        .withFailureHandler(handleApiError)
+        [call](currentServiceId, memberId, token, targetChurchId());
+    }
+
+    function renderHistory() {
+      const tbody = document.getElementById('historyTableBody');
+      tbody.innerHTML = '';
+      S.history.slice(0, 20).forEach(h => {
+        const row = document.createElement('tr');
+        row.innerHTML = `<td>${h.date}</td><td>${h.name}</td><td>${h.presentCount}</td>`;
+        tbody.appendChild(row);
+      });
+    }
+
+    function loadHistory() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.history = res.data;
+          renderHistory();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetAttendanceHistory(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    // ---------- Self check-in windows (Secretary / Super Admin) ----------
+
+    function openWindowModalFor(serviceId, serviceName) {
+      if (!canManageAttendance) return;
+      document.getElementById('openWindowServiceId').value = serviceId;
+      document.getElementById('openWindowServiceName').textContent = serviceName;
+      document.getElementById('openWindowDuration').value = 10;
+      openWindowModalInstance.show();
+    }
+
+    function confirmOpenWindow() {
+      const serviceId = document.getElementById('openWindowServiceId').value;
+      const duration = document.getElementById('openWindowDuration').value;
+      if (!serviceId) return;
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Attendance window opened — members will get a popup for ' + duration + ' minutes.');
+          openWindowModalInstance.hide();
+          refreshActiveWindowBanner();
+          loadAttendanceWindows();
+        })
+        .withFailureHandler(handleApiError)
+        .apiOpenAttendanceWindow(serviceId, duration, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function loadAttendanceWindows() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) return;
+          renderAttendanceWindows(res.data);
+        })
+        .withFailureHandler(function () { if (currentPage !== pageAtLoad) return; })
+        .apiGetRecentAttendanceWindows(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function renderAttendanceWindows(windows) {
+      const tbody = document.getElementById('attendanceWindowsTableBody');
+      if (!tbody) return;
+      tbody.innerHTML = windows.map(function (w) {
+        return `<tr><td>${new Date(w.OpenedAt).toLocaleString()}</td><td>${w.ServiceName}</td><td>${w.DurationMinutes} min</td></tr>`;
+      }).join('') || '<tr><td colspan="3" class="text-muted">No windows opened yet.</td></tr>';
+    }
+
+    function startWindowBannerTicker() {
+      if (windowBannerTimerId) clearInterval(windowBannerTimerId);
+      refreshActiveWindowBanner();
+      windowBannerTimerId = setInterval(function () {
+        if (currentPage !== pageAtLoad) { clearInterval(windowBannerTimerId); return; }
+        refreshActiveWindowBanner();
+      }, 15000);
+    }
+
+    function refreshActiveWindowBanner() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          const banner = document.getElementById('activeWindowBanner');
+          if (!banner) return;
+          if (!res || !res.success || !res.data) { banner.style.display = 'none'; return; }
+          const win = res.data;
+          const msLeft = new Date(win.expiresAt).getTime() - Date.now();
+          if (msLeft <= 0) { banner.style.display = 'none'; return; }
+          document.getElementById('activeWindowText').textContent = 'Self check-in is open for ' + win.serviceName;
+          document.getElementById('activeWindowCountdown').textContent = Math.max(1, Math.ceil(msLeft / 60000)) + ' min left';
+          banner.style.display = 'flex';
+        })
+        .withFailureHandler(function () { if (currentPage !== pageAtLoad) return; })
+        .apiGetActiveAttendanceWindow(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    // ---------- Member self check-in view ----------
+
+    function loadMemberAttendanceView() {
+      loadMemberServices();
+      loadMemberHistory();
+    }
+
+    function loadMemberServices() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          memberServices = res.data;
+          refreshMemberWindowStatus();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetTodaysServicesForMember(localStorage.getItem(SESSION_KEY));
+    }
+
+    function refreshMemberWindowStatus() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          memberActiveWindow = (res && res.success) ? res.data : null;
+          renderMemberServices();
+        })
+        .withFailureHandler(function () {
+          if (currentPage !== pageAtLoad) return;
+          memberActiveWindow = null;
+          renderMemberServices();
+        })
+        .apiGetActiveAttendanceWindow(localStorage.getItem(SESSION_KEY));
+    }
+
+    function renderMemberServices() {
+      const container = document.getElementById('memberServicesList');
+      if (!container) return;
+      if (!memberServices || memberServices.length === 0) {
+        container.innerHTML = '<p class="text-muted small">No services scheduled this week yet.</p>';
+        return;
+      }
+
+      container.innerHTML = memberServices.map(function (s) {
+        const windowOpenForThis = memberActiveWindow && memberActiveWindow.serviceId === s.ServiceID && !memberActiveWindow.alreadyMarked;
+        const alreadyMarkedThis = memberActiveWindow && memberActiveWindow.serviceId === s.ServiceID && memberActiveWindow.alreadyMarked;
+
+        let actionHtml;
+        if (alreadyMarkedThis) {
+          actionHtml = '<span class="badge bg-success">Marked present</span>';
+        } else if (windowOpenForThis) {
+          actionHtml = `<button class="btn btn-sm btn-primary" onclick="handleMemberMarkAttendance('${s.ServiceID}', this)"><i class="bi bi-check-circle me-1"></i> Mark My Attendance</button>`;
+        } else {
+          actionHtml = '<span class="text-muted small">Waiting for check-in to open</span>';
+        }
+
+        return `
+          <div class="d-flex justify-content-between align-items-center border-bottom py-2">
+            <div><strong>${s.Name}</strong><div class="text-muted small">${s.Date} ${s.Time || ''}</div></div>
+            <div>${actionHtml}</div>
+          </div>`;
+      }).join('');
+    }
+
+    function handleMemberMarkAttendance(serviceId, btn) {
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Attendance marked — thank you!');
+          refreshMemberWindowStatus();
+          loadMemberHistory();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiSelfMarkAttendance(serviceId, localStorage.getItem(SESSION_KEY));
+    }
+
+    function loadMemberHistory() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          renderMemberHistory((res.data && res.data.recent) || []);
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetMyAttendance(localStorage.getItem(SESSION_KEY));
+    }
+
+    function renderMemberHistory(records) {
+      const tbody = document.getElementById('memberHistoryTableBody');
+      if (!tbody) return;
+      tbody.innerHTML = records.map(function (r) {
+        return `<tr><td>${r.date}</td><td>${r.name}</td></tr>`;
+      }).join('') || '<tr><td colspan="2" class="text-muted">No attendance recorded yet.</td></tr>';
+    }
+
+    function startMemberWindowTicker() {
+      if (memberWindowTimerId) clearInterval(memberWindowTimerId);
+      memberWindowTimerId = setInterval(function () {
+        if (currentPage !== pageAtLoad) { clearInterval(memberWindowTimerId); return; }
+        refreshMemberWindowStatus();
+      }, 15000);
+    }
+
+    // Called by the global popup (app.html) right after a successful self-mark,
+    // so this page's state stays in sync if it happens to be open when the
+    // popup is used.
+    window.refreshMemberAttendance = function () {
+      if (currentPage !== pageAtLoad) return;
+      refreshMemberWindowStatus();
+      loadMemberHistory();
+    };
+
+
+    function handleCreateTemplate(btn) {
+      const name = document.getElementById('templateName').value.trim();
+      const dayOfWeek = document.getElementById('templateDay').value;
+      const time = document.getElementById('templateTime').value;
+      if (!name) { showToast('Enter a service name', 'danger'); return; }
+
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Recurring service added!');
+          document.getElementById('templateName').value = '';
+          loadTemplates();
+          loadTodaysServices();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiCreateServiceTemplate(name, dayOfWeek, time, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handleDeactivateTemplate(templateId, btn) {
+      if (!confirm('Remove this recurring service?')) return;
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          loadTemplates();
+          loadTodaysServices();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiDeactivateServiceTemplate(templateId, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function confirmOpenWindow(btn) {
+      const serviceId = document.getElementById('openWindowServiceId').value;
+      const duration = document.getElementById('openWindowDuration').value;
+      if (!serviceId) return;
+
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Attendance window opened — members will get a popup for ' + duration + ' minutes.');
+          openWindowModalInstance.hide();
+          refreshActiveWindowBanner();
+          loadAttendanceWindows();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiOpenAttendanceWindow(serviceId, duration, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    window.init_attendance = init_attendance;
+    window.onAttendanceChurchChange = onAttendanceChurchChange;
+    window.handleCreateTemplate = handleCreateTemplate;
+    window.handleDeactivateTemplate = handleDeactivateTemplate;
+    window.openCheckin = openCheckin;
+    window.toggleAttendance = toggleAttendance;
+    window.openWindowModalFor = openWindowModalFor;
+    window.confirmOpenWindow = confirmOpenWindow;
+    window.handleMemberMarkAttendance = handleMemberMarkAttendance;
+  })();
+</script>

@@ -1,0 +1,560 @@
+<div class="container-fluid">
+  <div class="d-flex justify-content-between align-items-start flex-wrap gap-3 mb-4">
+    <h2 class="mb-0">Finance</h2>
+
+    <div class="card" style="min-width:280px; max-width:380px;">
+      <div class="card-body py-2 px-3">
+        <div class="d-flex justify-content-between align-items-center mb-1">
+          <span class="small fw-semibold text-muted">Church Account Details</span>
+          <button class="btn btn-sm btn-link p-0" id="editAccountDetailsBtn" style="display:none;" onclick="openAccountDetailsModal()">
+            <i class="bi bi-pencil"></i> Edit
+          </button>
+        </div>
+        <div id="accountDetailsDisplay" class="small">
+          <span class="text-muted">Loading...</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="financeChurchSelectorWrap" class="mb-3" style="display:none;">
+    <label class="form-label small">Viewing Church</label>
+    <select id="financeChurchSelector" class="form-select" style="max-width:320px;" onchange="onFinanceChurchChange()"></select>
+  </div>
+
+  <div id="financeGate" class="alert alert-warning" style="display:none;"></div>
+  <div id="financeViewOnlyNote" class="alert alert-info" style="display:none;">You have view-only access to finance. Only a Treasurer can record, edit, or delete contributions.</div>
+
+  <div id="financeContent" style="display:none;">
+
+    <!-- MEMBER VIEW: personal giving record, not the church-wide summary -->
+    <div id="memberFinanceView" style="display:none;">
+      <div class="row mb-3">
+        <div class="col-lg-4 mb-3">
+          <div class="card"><div class="card-body">
+            <div class="text-muted small">My Giving This Week</div>
+            <h3 id="stat-my-giving-week">₦0</h3>
+          </div></div>
+        </div>
+        <div class="col-lg-4 mb-3">
+          <div class="card"><div class="card-body">
+            <div class="text-muted small">My Giving This Year</div>
+            <h3 id="stat-my-giving-year">₦0</h3>
+          </div></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-body">
+          <h5 class="card-title mb-3">My Giving History</h5>
+          <p class="text-muted small">This reflects contributions recorded against your name by the Treasurer. If a recent gift is missing, check with the church office — your physical tithing card remains the record until it's entered here.</p>
+          <table class="table table-sm">
+            <thead><tr><th>Date</th><th>Type</th><th>Amount</th></tr></thead>
+            <tbody id="myGivingTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- STAFF VIEW: church-wide summary + record/manage contributions -->
+    <div id="staffFinanceView">
+      <div class="row mb-3">
+        <div class="col-lg-4 mb-3">
+          <div class="card"><div class="card-body">
+            <div class="text-muted small">This Week</div>
+            <h3 id="stat-week-total">₦0</h3>
+            <div class="text-muted" style="font-size:0.7rem;" id="stat-week-range"></div>
+          </div></div>
+        </div>
+        <div class="col-lg-4 mb-3">
+          <div class="card"><div class="card-body">
+            <div class="text-muted small">This Month</div>
+            <h3 id="stat-month-total">₦0</h3>
+          </div></div>
+        </div>
+        <div class="col-lg-4 mb-3">
+          <div class="card"><div class="card-body">
+            <div class="text-muted small">This Year</div>
+            <h3 id="stat-year-total">₦0</h3>
+          </div></div>
+        </div>
+      </div>
+
+      <div class="row mb-3">
+        <div class="col-lg-12 mb-3">
+          <div class="card"><div class="card-body">
+            <div class="text-muted small mb-2">Monthly Income (this year)</div>
+            <canvas id="incomeChart" height="80"></canvas>
+          </div></div>
+        </div>
+      </div>
+
+      <div class="row">
+        <div class="col-lg-4 mb-3" id="recordContributionCol" style="display:none;">
+          <div class="card">
+            <div class="card-body">
+              <h5 class="card-title mb-3">Record Contribution</h5>
+              <div class="mb-2">
+                <label class="form-label small">Member (optional — leave blank for cash/anonymous)</label>
+                <select id="contribMember" class="form-select"><option value="">Cash / Anonymous</option></select>
+              </div>
+              <div class="mb-2">
+                <label class="form-label small">Type</label>
+                <select id="contribType" class="form-select">
+                  <option>Tithe</option><option>Offering</option><option>Thanksgiving</option><option>Building Fund</option>
+                  <option>Project</option><option>Donation</option><option>Other</option>
+                </select>
+              </div>
+              <div class="mb-2">
+                <label class="form-label small">Amount</label>
+                <input type="number" id="contribAmount" class="form-control" min="0" step="0.01">
+              </div>
+              <div class="mb-2">
+                <label class="form-label small">Date</label>
+                <input type="date" id="contribDate" class="form-control">
+              </div>
+              <div class="mb-3">
+                <label class="form-label small">Notes</label>
+                <input type="text" id="contribNotes" class="form-control">
+              </div>
+              <button class="btn btn-primary w-100" onclick="handleRecordContribution(this)">Record</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="mb-3" id="contributionsCol">
+          <div class="card">
+            <div class="card-body">
+              <h5 class="card-title mb-3">Contributions</h5>
+              <table class="table table-sm">
+                <thead><tr><th>Date</th><th>Member</th><th>Type</th><th>Amount</th><th>Notes</th><th></th></tr></thead>
+                <tbody id="contributionsTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<!-- Church Account Details Modal (Treasurer / Super Admin only) -->
+<div class="modal fade" id="accountDetailsModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Church Account Details</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <p class="small text-muted">This is shown at the top of the Finance tab to every staff member and every church member.</p>
+        <div class="mb-2">
+          <label class="form-label small">Bank Name</label>
+          <input type="text" id="acctFormBankName" class="form-control" placeholder="e.g. First Bank">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Account Number</label>
+          <input type="text" id="acctFormAccountNumber" class="form-control" placeholder="e.g. 0123456789">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Account Name</label>
+          <input type="text" id="acctFormAccountName" class="form-control" placeholder="e.g. Grace Chapel Int'l">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Notes (optional)</label>
+          <textarea id="acctFormNotes" class="form-control" rows="2" placeholder="e.g. Mobile money / alternate payment info"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-primary" onclick="saveAccountDetails(this)">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<script>
+  (function () {
+    const pageAtLoad = 'finance';
+
+    const S = window.__financeState = window.__financeState || {
+      loaded: false,
+      contributions: [],
+      summary: null,
+      membersForFinance: [],
+      myGiving: null,
+      accountDetails: null,
+      selectedChurchId: null,
+      superAdminChurches: []
+    };
+
+    let incomeChartInstance = null;
+    let canManageFinance = false;
+    let canEditAccountDetails = false;
+    let isMember = false;
+    let accountDetailsModalInstance = null;
+
+    function isSuperAdmin() { return window.currentUser.role === 'SUPER_ADMIN'; }
+    function targetChurchId() { return isSuperAdmin() ? S.selectedChurchId : undefined; }
+
+    function init_finance() {
+      isMember = (window.currentUser.role === 'MEMBER');
+      canManageFinance = (window.currentUser.role === 'TREASURER' || window.currentUser.role === 'SUPER_ADMIN');
+      canEditAccountDetails = canManageFinance;
+
+      accountDetailsModalInstance = new bootstrap.Modal(document.getElementById('accountDetailsModal'));
+      document.getElementById('editAccountDetailsBtn').style.display = canEditAccountDetails ? '' : 'none';
+
+      document.getElementById('memberFinanceView').style.display = isMember ? 'block' : 'none';
+      document.getElementById('staffFinanceView').style.display = isMember ? 'none' : 'block';
+
+      document.getElementById('recordContributionCol').style.display = canManageFinance ? '' : 'none';
+      document.getElementById('contributionsCol').className = canManageFinance ? 'col-lg-8 mb-3' : 'col-lg-12 mb-3';
+      document.getElementById('financeViewOnlyNote').style.display = (!canManageFinance && !isMember) ? 'block' : 'none';
+
+      document.getElementById('financeContent').style.display = 'block';
+      document.getElementById('contribDate').value = new Date().toISOString().split('T')[0];
+
+      if (isSuperAdmin()) {
+        document.getElementById('financeChurchSelectorWrap').style.display = 'block';
+        if (S.superAdminChurches.length) {
+          populateChurchSelector();
+          loadAccountDetails();
+          if (S.loaded) { renderCachedFinance(); return; }
+          loadAllFinanceData();
+        } else {
+          loadSuperAdminChurches();
+        }
+        return;
+      }
+
+      loadAccountDetails();
+
+      if (isMember) {
+        loadMyGiving();
+        return;
+      }
+
+      if (S.loaded) { renderCachedFinance(); return; }
+      loadAllFinanceData();
+    }
+
+    function renderCachedFinance() {
+      populateMemberDropdown();
+      renderContributions();
+      if (S.summary) renderFinanceSummary(S.summary);
+    }
+
+    function loadSuperAdminChurches() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.superAdminChurches = res.data.filter(c => c.Status !== 'DELETED');
+          if (!S.selectedChurchId && S.superAdminChurches.length) S.selectedChurchId = S.superAdminChurches[0].ChurchID;
+          populateChurchSelector();
+          loadAccountDetails();
+          loadAllFinanceData();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetChurches(localStorage.getItem(SESSION_KEY));
+    }
+
+    function populateChurchSelector() {
+      const sel = document.getElementById('financeChurchSelector');
+      sel.innerHTML = S.superAdminChurches.map(c => `<option value="${c.ChurchID}">${c.Name}</option>`).join('');
+      sel.value = S.selectedChurchId || '';
+    }
+
+    function onFinanceChurchChange() {
+      S.selectedChurchId = document.getElementById('financeChurchSelector').value;
+      S.loaded = false;
+      loadAccountDetails();
+      loadAllFinanceData();
+    }
+
+    function loadAllFinanceData() {
+      loadMembersForFinance();
+      loadContributions();
+      loadFinanceSummary();
+    }
+
+    // ---------- Church Account Details (visible to everyone) ----------
+
+    function loadAccountDetails() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { renderAccountDetails(null); return; }
+          S.accountDetails = res.data;
+          renderAccountDetails(res.data);
+        })
+        .withFailureHandler(function () { if (currentPage !== pageAtLoad) return; renderAccountDetails(null); })
+        .apiGetChurchAccountDetails(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function renderAccountDetails(details) {
+      const el = document.getElementById('accountDetailsDisplay');
+      if (!el) return;
+      if (!details || (!details.bankName && !details.accountNumber && !details.accountName)) {
+        el.innerHTML = canEditAccountDetails
+          ? '<span class="text-muted">Not set yet — click Edit to add.</span>'
+          : '<span class="text-muted">Not provided yet.</span>';
+        return;
+      }
+      el.innerHTML = `
+        ${details.bankName ? `<div><strong>${details.bankName}</strong></div>` : ''}
+        ${details.accountNumber ? `<div>Acct No: ${details.accountNumber}</div>` : ''}
+        ${details.accountName ? `<div>${details.accountName}</div>` : ''}
+        ${details.notes ? `<div class="text-muted">${details.notes}</div>` : ''}
+      `;
+    }
+
+    function openAccountDetailsModal() {
+      if (!canEditAccountDetails) return;
+      const d = S.accountDetails || {};
+      document.getElementById('acctFormBankName').value = d.bankName || '';
+      document.getElementById('acctFormAccountNumber').value = d.accountNumber || '';
+      document.getElementById('acctFormAccountName').value = d.accountName || '';
+      document.getElementById('acctFormNotes').value = d.notes || '';
+      accountDetailsModalInstance.show();
+    }
+
+    function saveAccountDetails() {
+      const data = {
+        bankName: document.getElementById('acctFormBankName').value.trim(),
+        accountNumber: document.getElementById('acctFormAccountNumber').value.trim(),
+        accountName: document.getElementById('acctFormAccountName').value.trim(),
+        notes: document.getElementById('acctFormNotes').value.trim()
+      };
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Account details updated');
+          S.accountDetails = data;
+          renderAccountDetails(data);
+          accountDetailsModalInstance.hide();
+        })
+        .withFailureHandler(handleApiError)
+        .apiUpdateChurchAccountDetails(data, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    // ---------- Member view: personal giving ----------
+
+    function loadMyGiving() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.myGiving = res.data;
+          renderMyGiving(res.data);
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetMyGiving(localStorage.getItem(SESSION_KEY));
+    }
+
+    function renderMyGiving(data) {
+      document.getElementById('stat-my-giving-week').textContent = '₦' + Number(data.weekTotal || 0).toLocaleString();
+      document.getElementById('stat-my-giving-year').textContent = '₦' + Number(data.yearTotal || 0).toLocaleString();
+      const tbody = document.getElementById('myGivingTableBody');
+      tbody.innerHTML = (data.recent || []).map(function (r) {
+        return `<tr><td>${r.date}</td><td>${r.type}</td><td>₦${Number(r.amount).toLocaleString()}</td></tr>`;
+      }).join('') || '<tr><td colspan="3" class="text-muted">No giving records on file yet.</td></tr>';
+    }
+
+    // ---------- Staff view: members dropdown, contributions, summary ----------
+
+    function populateMemberDropdown() {
+      if (!canManageFinance) return;
+      const sel = document.getElementById('contribMember');
+      sel.innerHTML = '<option value="">Cash / Anonymous</option>';
+      S.membersForFinance.forEach(m => {
+        const opt = document.createElement('option');
+        opt.value = m.MemberID;
+        opt.textContent = m.Name;
+        sel.appendChild(opt);
+      });
+    }
+
+    function loadMembersForFinance() {
+      if (!canManageFinance) return;
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) return;
+          S.membersForFinance = res.data;
+          populateMemberDropdown();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetMembers(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handleRecordContribution() {
+      const data = {
+        MemberID: document.getElementById('contribMember').value,
+        Type: document.getElementById('contribType').value,
+        Amount: document.getElementById('contribAmount').value,
+        Date: document.getElementById('contribDate').value,
+        Notes: document.getElementById('contribNotes').value.trim()
+      };
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Contribution recorded!');
+          document.getElementById('contribAmount').value = '';
+          document.getElementById('contribNotes').value = '';
+          loadContributions();
+          loadFinanceSummary();
+        })
+        .withFailureHandler(handleApiError)
+        .apiRecordContribution(data, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function renderContributions() {
+      const tbody = document.getElementById('contributionsTableBody');
+      tbody.innerHTML = '';
+      S.contributions.forEach(c => {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td>${c.Date}</td>
+          <td>${c.MemberName}</td>
+          <td>${c.Type}</td>
+          <td>₦${parseFloat(c.Amount).toLocaleString()}</td>
+          <td>${c.Notes || ''}</td>
+          <td>${canManageFinance ? `<button class="btn btn-sm btn-outline-danger" onclick="handleDeleteContribution('${c.ContributionID}', this)">Delete</button>` : ''}</td>
+        `;
+        tbody.appendChild(row);
+      });
+    }
+
+    function loadContributions() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.contributions = res.data;
+          S.loaded = true;
+          renderContributions();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetContributions(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handleDeleteContribution(id) {
+      if (!confirm('Delete this contribution record?')) return;
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          loadContributions();
+          loadFinanceSummary();
+        })
+        .withFailureHandler(handleApiError)
+        .apiDeleteContribution(id, localStorage.getItem(SESSION_KEY));
+    }
+
+    function renderFinanceSummary(s) {
+      document.getElementById('stat-week-total').textContent = '₦' + Number(s.thisWeekTotal || 0).toLocaleString();
+      document.getElementById('stat-week-range').textContent = s.weekRange ? (s.weekRange.start + ' – ' + s.weekRange.end) : '';
+      document.getElementById('stat-month-total').textContent = '₦' + s.thisMonthTotal.toLocaleString();
+      document.getElementById('stat-year-total').textContent = '₦' + s.yearTotal.toLocaleString();
+      renderIncomeChart(s.monthlyTotals);
+    }
+
+    function loadFinanceSummary() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.summary = res.data;
+          renderFinanceSummary(res.data);
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetFinanceSummary(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function renderIncomeChart(monthlyTotals) {
+      const canvas = document.getElementById('incomeChart');
+      if (!canvas) return;
+      const ctx = canvas.getContext('2d');
+      if (incomeChartInstance) incomeChartInstance.destroy();
+      incomeChartInstance = new Chart(ctx, {
+        type: 'bar',
+        data: {
+          labels: ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'],
+          datasets: [{ label: 'Income', data: monthlyTotals, backgroundColor: '#0d6efd' }]
+        },
+        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
+      });
+    }
+
+    function handleRecordContribution(btn) {
+      const data = {
+        MemberID: document.getElementById('contribMember').value,
+        Type: document.getElementById('contribType').value,
+        Amount: document.getElementById('contribAmount').value,
+        Date: document.getElementById('contribDate').value,
+        Notes: document.getElementById('contribNotes').value.trim()
+      };
+
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Contribution recorded!');
+          document.getElementById('contribAmount').value = '';
+          document.getElementById('contribNotes').value = '';
+          loadContributions();
+          loadFinanceSummary();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiRecordContribution(data, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handleDeleteContribution(id, btn) {
+      if (!confirm('Delete this contribution record?')) return;
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          loadContributions();
+          loadFinanceSummary();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiDeleteContribution(id, localStorage.getItem(SESSION_KEY));
+    }
+
+    function saveAccountDetails(btn) {
+      const data = {
+        bankName: document.getElementById('acctFormBankName').value.trim(),
+        accountNumber: document.getElementById('acctFormAccountNumber').value.trim(),
+        accountName: document.getElementById('acctFormAccountName').value.trim(),
+        notes: document.getElementById('acctFormNotes').value.trim()
+      };
+
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Account details updated');
+          S.accountDetails = data;
+          renderAccountDetails(data);
+          accountDetailsModalInstance.hide();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiUpdateChurchAccountDetails(data, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    window.init_finance = init_finance;
+    window.onFinanceChurchChange = onFinanceChurchChange;
+    window.handleRecordContribution = handleRecordContribution;
+    window.handleDeleteContribution = handleDeleteContribution;
+    window.openAccountDetailsModal = openAccountDetailsModal;
+    window.saveAccountDetails = saveAccountDetails;
+  })();
+</script>

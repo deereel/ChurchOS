@@ -1,0 +1,685 @@
+<div class="container-fluid">
+  <h2 class="mb-4">Bible</h2>
+  
+
+  <div class="card mb-3">
+    <div class="card-body">
+      <div class="row g-2 align-items-end">
+        <div class="col-md-2">
+          <label class="form-label small">Language</label>
+          <select id="bibleLanguage" class="form-select" onchange="onLanguageChange()"></select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small">Translation</label>
+          <select id="bibleTranslation" class="form-select" onchange="onTranslationChange()"></select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small">Book</label>
+          <select id="bibleBook" class="form-select" onchange="onBibleBookChange()"></select>
+        </div>
+        <div class="col-md-2">
+          <label class="form-label small">Chapter</label>
+          <select id="bibleChapter" class="form-select" onchange="loadBibleChapter()"></select>
+        </div>
+        <div class="col-md-4">
+          <label class="form-label small">Search</label>
+          <div class="input-group">
+            <input type="text" id="bibleSearchInput" class="form-control" placeholder="Search verses...">
+            <button class="btn btn-outline-secondary" onclick="handleBibleSearch()">Search</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="row g-2 align-items-end mt-2">
+        <div class="col-md-2">
+          <label class="form-label small">View</label>
+          <select id="bibleViewMode" class="form-select" onchange="onViewModeChange()">
+            <option value="chapter">Full Chapter</option>
+            <option value="verse">Single Verse</option>
+          </select>
+        </div>
+        <div class="col-md-2" id="bibleVerseSelectWrap" style="display:none;">
+          <label class="form-label small">Verse</label>
+          <select id="bibleVerseSelect" class="form-select" onchange="onVerseSelectChange()"></select>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="bibleSearchResults" class="card mb-3" style="display:none;">
+    <div class="card-body">
+      <div class="d-flex justify-content-between align-items-center mb-2">
+        <h6 class="mb-0">Search Results</h6>
+        <button class="btn btn-sm btn-link" onclick="closeSearchResults()">Close</button>
+      </div>
+      <div id="bibleSearchResultsList"></div>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="col-lg-8 mb-3">
+      <div class="card">
+        <div class="card-body">
+          <div class="d-flex justify-content-between align-items-center mb-3">
+            <button class="btn btn-sm btn-outline-secondary" id="biblePrevBtn" onclick="handlePrevClick()">&laquo; Previous</button>
+            <h5 class="mb-0" id="bibleChapterTitle">—</h5>
+            <button class="btn btn-sm btn-outline-secondary" id="bibleNextBtn" onclick="handleNextClick()">Next &raquo;</button>
+          </div>
+          <div id="bibleVerses" style="font-size: 1.05rem; line-height: 2;"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-4 mb-3">
+      <div class="card mb-3">
+        <div class="card-body">
+          <h6 class="card-title">My Bookmarks</h6>
+          <div id="bibleBookmarksList" class="small"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-body">
+          <h6 class="card-title">My Notes</h6>
+          <div id="bibleNotesList" class="small"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const pageAtLoad = 'bible';
+
+    // Persists across tab switches — the script re-runs every time you click
+    // the Bible tab (the page HTML gets re-inserted into the DOM), so plain
+    // `let` variables here would reset every time. Storing state on `window`
+    // instead means we only hit Apps Script/Drive once per session, and can
+    // restore exactly where the user left off instantly on return visits.
+    const S = window.__bibleState = window.__bibleState || {
+      indexData: null,
+      sortedBooks: null,
+      chapterCache: {},      // "TRANS|Book|Chapter" -> chapter payload
+      translationCode: null,
+      bookName: null,
+      chapter: null,
+      viewMode: 'chapter',
+      verseIndex: 0
+    };
+
+    let currentHighlights = {};
+    const VERSE_COLORS = ['yellow', 'green', 'blue', 'pink'];
+
+    let currentChapterData = null;
+    let currentVerseIndex = S.verseIndex || 0;
+    let viewMode = S.viewMode || 'chapter';
+    let pendingVerseLanding = null;
+
+    function chapterCacheKey(translationCode, bookName, chapter) {
+      return translationCode + '|' + bookName + '|' + chapter;
+    }
+
+    function init_bible() {
+      document.getElementById('bibleViewMode').value = viewMode;
+      document.getElementById('bibleVerseSelectWrap').style.display = viewMode === 'verse' ? '' : 'none';
+      document.getElementById('biblePrevBtn').textContent = viewMode === 'verse' ? '« Prev verse' : '« Previous';
+      document.getElementById('bibleNextBtn').textContent = viewMode === 'verse' ? 'Next verse »' : 'Next »';
+
+      if (S.indexData) {
+        // Already loaded this session — repaint from cache, no server round trip.
+        restoreFromCache();
+        loadBookmarksPanel();
+        loadNotesPanel();
+        return;
+      }
+
+      // Check the browser's persistent cache next — the Bible index almost
+      // never changes, so this survives logout/login and page reloads.
+      const cachedIndex = cacheGetJSON('bible_index');
+      if (cachedIndex) {
+        S.indexData = cachedIndex;
+        S.sortedBooks = [...cachedIndex.books].sort((a, b) => a.order - b.order);
+        populateLanguageDropdown();
+        loadBookmarksPanel();
+        loadNotesPanel();
+        return;
+      }
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res || !res.success) { showToast(res ? res.error : 'No response', 'danger'); return; }
+          S.indexData = res.data;
+          S.sortedBooks = [...S.indexData.books].sort((a, b) => a.order - b.order);
+          cacheSetJSON('bible_index', res.data);
+          populateLanguageDropdown();
+          loadBookmarksPanel();
+          loadNotesPanel();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetBibleIndex(localStorage.getItem(SESSION_KEY));
+    }
+
+    function restoreFromCache() {
+      const languages = [...new Set(S.indexData.translations.map(t => t.language))];
+      const langSel = document.getElementById('bibleLanguage');
+      langSel.innerHTML = languages.map(l => `<option value="${l}">${l}</option>`).join('');
+      const currentTranslation = S.indexData.translations.find(t => t.code === S.translationCode);
+      langSel.value = currentTranslation ? currentTranslation.language : (languages.includes('English') ? 'English' : languages[0]);
+
+      const matches = S.indexData.translations.filter(t => t.language === langSel.value);
+      const transSel = document.getElementById('bibleTranslation');
+      transSel.innerHTML = matches.map(t => `<option value="${t.code}">${t.name}</option>`).join('');
+      transSel.disabled = matches.length <= 1;
+      transSel.value = matches.some(t => t.code === S.translationCode) ? S.translationCode : matches[0].code;
+
+      const bookSel = document.getElementById('bibleBook');
+      bookSel.innerHTML = S.sortedBooks.map(b => `<option value="${b.name}">${b.name}</option>`).join('');
+      bookSel.value = S.sortedBooks.some(b => b.name === S.bookName) ? S.bookName : 'Genesis';
+
+      const book = S.sortedBooks.find(b => b.name === bookSel.value);
+      const chapterSel = document.getElementById('bibleChapter');
+      chapterSel.innerHTML = '';
+      for (let i = 1; i <= book.chapters; i++) {
+        const opt = document.createElement('option');
+        opt.value = i;
+        opt.textContent = 'Chapter ' + i;
+        chapterSel.appendChild(opt);
+      }
+      chapterSel.value = (S.chapter && S.chapter <= book.chapters) ? S.chapter : 1;
+
+      const cacheKey = chapterCacheKey(transSel.value, bookSel.value, chapterSel.value);
+      if (S.chapterCache[cacheKey]) {
+        currentChapterData = S.chapterCache[cacheKey];
+        currentVerseIndex = S.verseIndex || 0;
+        renderView();
+        loadHighlightsForChapter();
+      } else {
+        loadBibleChapter();
+      }
+    }
+
+    function populateLanguageDropdown() {
+      const languages = [...new Set(S.indexData.translations.map(t => t.language))];
+      const sel = document.getElementById('bibleLanguage');
+      sel.innerHTML = languages.map(l => `<option value="${l}">${l}</option>`).join('');
+      sel.value = languages.includes('English') ? 'English' : languages[0];
+      onLanguageChange(true);
+    }
+
+    function onLanguageChange(isInit) {
+      const language = document.getElementById('bibleLanguage').value;
+      const matches = S.indexData.translations.filter(t => t.language === language);
+      const sel = document.getElementById('bibleTranslation');
+      sel.innerHTML = matches.map(t => `<option value="${t.code}">${t.name}</option>`).join('');
+      sel.disabled = matches.length <= 1;
+
+      if (isInit) {
+        sel.value = matches.some(t => t.code === 'KJV') ? 'KJV' : matches[0].code;
+        populateBookDropdown();
+      } else {
+        loadBibleChapter();
+      }
+    }
+
+    function onTranslationChange() {
+      loadBibleChapter();
+    }
+
+    function populateBookDropdown() {
+      const sel = document.getElementById('bibleBook');
+      sel.innerHTML = S.sortedBooks.map(b => `<option value="${b.name}">${b.name}</option>`).join('');
+      sel.value = 'Genesis';
+      onBibleBookChange(1);
+    }
+
+    function onBibleBookChange(targetChapter) {
+      const book = S.sortedBooks.find(b => b.name === document.getElementById('bibleBook').value);
+      const chapterSel = document.getElementById('bibleChapter');
+      chapterSel.innerHTML = '';
+      for (let i = 1; i <= book.chapters; i++) {
+        const opt = document.createElement('option');
+        opt.value = i;
+        opt.textContent = 'Chapter ' + i;
+        chapterSel.appendChild(opt);
+      }
+      chapterSel.value = targetChapter || 1;
+      loadBibleChapter();
+    }
+
+    function navigateChapter(delta) {
+      const chapterSel = document.getElementById('bibleChapter');
+      const bookSel = document.getElementById('bibleBook');
+      const currentBook = S.sortedBooks.find(b => b.name === bookSel.value);
+      const newChapter = parseInt(chapterSel.value, 10) + delta;
+
+      if (newChapter < 1) {
+        const bookIndex = S.sortedBooks.findIndex(b => b.name === bookSel.value);
+        if (bookIndex > 0) {
+          const prevBook = S.sortedBooks[bookIndex - 1];
+          bookSel.value = prevBook.name;
+          onBibleBookChange(prevBook.chapters);
+        } else {
+          pendingVerseLanding = null;
+        }
+      } else if (newChapter > currentBook.chapters) {
+        const bookIndex = S.sortedBooks.findIndex(b => b.name === bookSel.value);
+        if (bookIndex < S.sortedBooks.length - 1) {
+          bookSel.value = S.sortedBooks[bookIndex + 1].name;
+          onBibleBookChange(1);
+        } else {
+          pendingVerseLanding = null;
+        }
+      } else {
+        chapterSel.value = newChapter;
+        loadBibleChapter();
+      }
+    }
+
+    function navigateVerse(delta) {
+      if (!currentChapterData) return;
+      const newIndex = currentVerseIndex + delta;
+
+      if (newIndex < 0) {
+        pendingVerseLanding = 'last';
+        navigateChapter(-1);
+      } else if (newIndex >= currentChapterData.verses.length) {
+        pendingVerseLanding = 'first';
+        navigateChapter(1);
+      } else {
+        currentVerseIndex = newIndex;
+        S.verseIndex = newIndex;
+        renderSingleVerse();
+      }
+    }
+
+    function handlePrevClick() {
+      if (viewMode === 'verse') navigateVerse(-1); else navigateChapter(-1);
+    }
+
+    function handleNextClick() {
+      if (viewMode === 'verse') navigateVerse(1); else navigateChapter(1);
+    }
+
+    function onViewModeChange() {
+      viewMode = document.getElementById('bibleViewMode').value;
+      S.viewMode = viewMode;
+      document.getElementById('bibleVerseSelectWrap').style.display = viewMode === 'verse' ? '' : 'none';
+      document.getElementById('biblePrevBtn').textContent = viewMode === 'verse' ? '« Prev verse' : '« Previous';
+      document.getElementById('bibleNextBtn').textContent = viewMode === 'verse' ? 'Next verse »' : 'Next »';
+      if (currentChapterData) renderView();
+    }
+
+    function onVerseSelectChange() {
+      if (!currentChapterData) return;
+      const verseNum = parseInt(document.getElementById('bibleVerseSelect').value, 10);
+      const idx = currentChapterData.verses.findIndex(v => v.verse === verseNum);
+      if (idx >= 0) {
+        currentVerseIndex = idx;
+        S.verseIndex = idx;
+        renderSingleVerse();
+      }
+    }
+
+    function loadBibleChapter() {
+      const translationCode = document.getElementById('bibleTranslation').value;
+      const bookName = document.getElementById('bibleBook').value;
+      const chapter = document.getElementById('bibleChapter').value;
+
+      S.translationCode = translationCode;
+      S.bookName = bookName;
+      S.chapter = chapter;
+
+      const cacheKeyStr = chapterCacheKey(translationCode, bookName, chapter);
+
+      // Fully preloaded translation (KJV by default) — serve instantly,
+      // no localStorage lookup or network call needed.
+      const fullCache = window.__fullBibleCache && window.__fullBibleCache[translationCode];
+      const fullChapter = fullCache && fullCache.books[bookName] && fullCache.books[bookName][chapter];
+      if (fullChapter) {
+        S.chapterCache[cacheKeyStr] = fullChapter;
+        applyLoadedChapter(fullChapter);
+        return;
+      }
+
+      if (S.chapterCache[cacheKeyStr]) {
+        applyLoadedChapter(S.chapterCache[cacheKeyStr]);
+        return;
+      }
+
+      const persisted = cacheGetJSON('bible_chapter_' + cacheKeyStr);
+      if (persisted) {
+        S.chapterCache[cacheKeyStr] = persisted;
+        applyLoadedChapter(persisted);
+        return;
+      }
+
+      document.getElementById('bibleVerses').innerHTML = '<p class="text-muted">Loading...</p>';
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res || !res.success) {
+            const el = document.getElementById('bibleVerses');
+            if (el) el.innerHTML = `<p class="text-danger">${res ? res.error : 'No response'}</p>`;
+            return;
+          }
+          S.chapterCache[cacheKeyStr] = res.data;
+          cacheSetJSON('bible_chapter_' + cacheKeyStr, res.data);
+          applyLoadedChapter(res.data);
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetBibleChapter(translationCode, bookName, chapter, localStorage.getItem(SESSION_KEY));
+    }
+
+    
+
+    function applyLoadedChapter(data) {
+      currentChapterData = data;
+
+      if (pendingVerseLanding === 'last') {
+        currentVerseIndex = currentChapterData.verses.length - 1;
+      } else if (pendingVerseLanding === 'first') {
+        currentVerseIndex = 0;
+      }
+      pendingVerseLanding = null;
+      S.verseIndex = currentVerseIndex;
+
+      renderView();
+      loadHighlightsForChapter();
+    }
+
+    function renderView() {
+      if (!currentChapterData) return;
+
+      if (viewMode === 'chapter') {
+        renderChapter(currentChapterData);
+        return;
+      }
+
+      if (currentVerseIndex >= currentChapterData.verses.length) currentVerseIndex = currentChapterData.verses.length - 1;
+      if (currentVerseIndex < 0) currentVerseIndex = 0;
+      S.verseIndex = currentVerseIndex;
+      populateVerseDropdown();
+      renderSingleVerse();
+    }
+
+    function populateVerseDropdown() {
+      const sel = document.getElementById('bibleVerseSelect');
+      if (!sel || !currentChapterData) return;
+      sel.innerHTML = currentChapterData.verses.map(v => `<option value="${v.verse}">Verse ${v.verse}</option>`).join('');
+      const current = currentChapterData.verses[currentVerseIndex];
+      if (current) sel.value = current.verse;
+    }
+
+    function renderChapter(data) {
+      const titleEl = document.getElementById('bibleChapterTitle');
+      const versesEl = document.getElementById('bibleVerses');
+      if (!titleEl || !versesEl) return;
+
+      titleEl.textContent = data.book + ' ' + data.chapter + ' — ' + data.translation;
+      versesEl.innerHTML = data.verses.map(v => `
+        <span class="bible-verse" data-verse-id="${v.id}" data-reference="${v.reference}" onclick="onVerseClick(this, '${v.id}', '${v.reference.replace(/'/g, "\\'")}')" style="cursor:pointer; padding:2px 4px; border-radius:3px;">
+          <span class="text-muted small align-top">${v.verse}</span> ${v.text}
+        </span> `
+      ).join('');
+    }
+
+    function renderSingleVerse() {
+      const titleEl = document.getElementById('bibleChapterTitle');
+      const versesEl = document.getElementById('bibleVerses');
+      if (!titleEl || !versesEl || !currentChapterData) return;
+
+      const v = currentChapterData.verses[currentVerseIndex];
+      if (!v) return;
+
+      S.verseIndex = currentVerseIndex;
+
+      titleEl.textContent = currentChapterData.book + ' ' + currentChapterData.chapter + ':' + v.verse + ' — ' + currentChapterData.translation;
+      versesEl.innerHTML = `
+        <span class="bible-verse" data-verse-id="${v.id}" data-reference="${v.reference}" onclick="onVerseClick(this, '${v.id}', '${v.reference.replace(/'/g, "\\'")}')" style="cursor:pointer; padding:2px 4px; border-radius:3px; font-size:1.25rem;">
+          <span class="text-muted small align-top">${v.verse}</span> ${v.text}
+        </span>`;
+
+      const sel = document.getElementById('bibleVerseSelect');
+      if (sel) sel.value = v.verse;
+
+      applyHighlightColors();
+    }
+
+    function loadHighlightsForChapter() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res || !res.success) return;
+          currentHighlights = {};
+          res.data.forEach(h => { currentHighlights[h.VerseId] = h.Color; });
+          applyHighlightColors();
+        })
+        .withFailureHandler(function () { if (currentPage !== pageAtLoad) return; })
+        .apiGetBibleHighlights(localStorage.getItem(SESSION_KEY));
+    }
+
+    function applyHighlightColors() {
+      document.querySelectorAll('.bible-verse').forEach(el => {
+        const id = el.dataset.verseId;
+        el.style.background = currentHighlights[id] ? highlightColorCss(currentHighlights[id]) : '';
+      });
+    }
+
+    function highlightColorCss(color) {
+      const map = { yellow: '#fff3b0', green: '#c8f7c5', blue: '#c5e0f7', pink: '#f7c5e0' };
+      return map[color] || '';
+    }
+
+    function onVerseClick(el, verseId, reference) {
+      document.querySelectorAll('.verse-action-menu').forEach(m => m.remove());
+
+      const menu = document.createElement('div');
+      menu.className = 'verse-action-menu card p-2 mt-1 mb-2';
+      menu.style.maxWidth = '320px';
+      menu.innerHTML = `
+        <div class="mb-2 small fw-semibold">${reference}</div>
+        <div class="mb-2">
+          ${VERSE_COLORS.map(c => `<button class="btn btn-sm me-1" style="background:${highlightColorCss(c)}; width:28px; height:28px;" onclick="handleHighlight('${verseId}', '${reference.replace(/'/g, "\\'")}', '${c}')"></button>`).join('')}
+          <button class="btn btn-sm btn-outline-secondary" onclick="handleRemoveHighlight('${verseId}')"><i class="bi bi-x"></i></button>
+        </div>
+        <div class="btn-group btn-group-sm">
+          <button class="btn btn-outline-primary" onclick="handleAddNote('${verseId}', '${reference.replace(/'/g, "\\'")}')"><i class="bi bi-pencil"></i> Note</button>
+          <button class="btn btn-outline-primary" onclick="handleToggleBookmark('${verseId}', '${reference.replace(/'/g, "\\'")}')"><i class="bi bi-bookmark"></i> Bookmark</button>
+        </div>
+      `;
+      el.insertAdjacentElement('afterend', menu);
+    }
+
+    function handleHighlight(verseId, reference, color) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res || !res.success) { showToast(res ? res.error : 'No response', 'danger'); return; }
+          currentHighlights[verseId] = color;
+          applyHighlightColors();
+          document.querySelectorAll('.verse-action-menu').forEach(m => m.remove());
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiSetBibleHighlight(verseId, reference, color, localStorage.getItem(SESSION_KEY));
+    }
+
+    function handleRemoveHighlight(verseId) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res || !res.success) { showToast(res ? res.error : 'No response', 'danger'); return; }
+          delete currentHighlights[verseId];
+          applyHighlightColors();
+          document.querySelectorAll('.verse-action-menu').forEach(m => m.remove());
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiRemoveBibleHighlight(verseId, localStorage.getItem(SESSION_KEY));
+    }
+
+    function handleAddNote(verseId, reference) {
+      const noteText = prompt('Note for ' + reference + ':');
+      if (!noteText) return;
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res || !res.success) { showToast(res ? res.error : 'No response', 'danger'); return; }
+          showToast('Note saved');
+          document.querySelectorAll('.verse-action-menu').forEach(m => m.remove());
+          loadNotesPanel();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiAddBibleNote(verseId, reference, noteText, localStorage.getItem(SESSION_KEY));
+    }
+
+    function handleToggleBookmark(verseId, reference) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res || !res.success) { showToast(res ? res.error : 'No response', 'danger'); return; }
+          showToast(res.data.bookmarked ? 'Bookmarked' : 'Bookmark removed');
+          document.querySelectorAll('.verse-action-menu').forEach(m => m.remove());
+          loadBookmarksPanel();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiToggleBibleBookmark(verseId, reference, localStorage.getItem(SESSION_KEY));
+    }
+
+    function loadBookmarksPanel() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          const el = document.getElementById('bibleBookmarksList');
+          if (!el || !res || !res.success) return;
+          if (res.data.length === 0) { el.innerHTML = '<p class="text-muted">No bookmarks yet.</p>'; return; }
+          el.innerHTML = res.data.map(b => `<div class="mb-1"><a href="#" onclick="jumpToVerse('${b.VerseId}'); return false;">${b.Reference}</a></div>`).join('');
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; })
+        .apiGetBibleBookmarks(localStorage.getItem(SESSION_KEY));
+    }
+
+    function loadNotesPanel() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          const el = document.getElementById('bibleNotesList');
+          if (!el || !res || !res.success) return;
+          if (res.data.length === 0) { el.innerHTML = '<p class="text-muted">No notes yet.</p>'; return; }
+          el.innerHTML = res.data.map(n => `
+            <div class="mb-2 border-bottom pb-1">
+              <a href="#" onclick="jumpToVerse('${n.VerseId}'); return false;">${n.Reference}</a>
+              <div>${n.Note}</div>
+            </div>`).join('');
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; })
+        .apiGetBibleNotes(localStorage.getItem(SESSION_KEY));
+    }
+
+    function jumpToVerse(verseId) {
+      const parsed = verseId.split('_');
+      const bookCode = parsed[1];
+      const chapterNum = parseInt(parsed[2], 10);
+      const verseNum = parseInt(parsed[3], 10);
+      const book = S.indexData.books.find(b => b.code === bookCode);
+      if (!book) { showToast('Could not locate that verse', 'danger'); return; }
+
+      if (viewMode === 'verse') {
+        pendingVerseLanding = null;
+        document.getElementById('bibleBook').value = book.name;
+        onBibleBookChange(chapterNum);
+        const trySelectVerse = () => {
+          if (!currentChapterData || currentChapterData.chapter !== chapterNum) {
+            setTimeout(trySelectVerse, 100);
+            return;
+          }
+          const idx = currentChapterData.verses.findIndex(v => v.verse === verseNum);
+          currentVerseIndex = idx >= 0 ? idx : 0;
+          S.verseIndex = currentVerseIndex;
+          renderView();
+        };
+        setTimeout(trySelectVerse, 100);
+      } else {
+        document.getElementById('bibleBook').value = book.name;
+        onBibleBookChange(chapterNum);
+      }
+    }
+
+    function handleBibleSearch() {
+      const query = document.getElementById('bibleSearchInput').value.trim();
+      if (!query) return;
+      const translationCode = document.getElementById('bibleTranslation').value;
+
+      const resultsEl = document.getElementById('bibleSearchResultsList');
+      resultsEl.innerHTML = '<p class="text-muted">Searching...</p>';
+      document.getElementById('bibleSearchResults').style.display = 'block';
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res || !res.success) { resultsEl.innerHTML = `<p class="text-danger">${res ? res.error : 'No response'}</p>`; return; }
+          if (res.data.length === 0) { resultsEl.innerHTML = '<p class="text-muted">No results found.</p>'; return; }
+          resultsEl.innerHTML = res.data.map(r => `
+            <div class="border-bottom py-2">
+              <a href="#" onclick="goToSearchResult('${r.book}', ${r.chapter}); return false;"><strong>${r.reference}</strong></a>
+              <div class="small">${r.text}</div>
+            </div>`).join('');
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiSearchBible(translationCode, query, localStorage.getItem(SESSION_KEY));
+    }
+
+    function goToSearchResult(bookName, chapterNum) {
+      document.getElementById('bibleBook').value = bookName;
+      onBibleBookChange(chapterNum);
+      closeSearchResults();
+    }
+
+    function closeSearchResults() {
+      document.getElementById('bibleSearchResults').style.display = 'none';
+    }
+
+    function openBibleAt(translationCode, bookName, chapterNum) {
+      switchPage('bible');
+      document.getElementById('bibleTranslation').value = translationCode;
+      document.getElementById('bibleBook').value = bookName;
+      document.getElementById('bibleChapter').value = chapterNum;
+      loadBibleChapter();
+    }
+
+    function clearBibleCache() {
+      if (!confirm('Clear all cached Bible chapters on this device? They\'ll be re-downloaded as you visit them again.')) return;
+      cacheClearAll('bible_');
+      S.chapterCache = {};
+      S.indexData = null;
+      window.__fullBibleCache = {};
+      idbClearBibleDB().then(function () {
+        showToast('Bible cache cleared for this device');
+        if (typeof prefetchFullBibleDefault === 'function') prefetchFullBibleDefault();
+      });
+    }
+
+    window.clearBibleCache = clearBibleCache;
+    window.init_bible = init_bible;
+    window.onLanguageChange = onLanguageChange;
+    window.onTranslationChange = onTranslationChange;
+    window.onBibleBookChange = onBibleBookChange;
+    window.loadBibleChapter = loadBibleChapter;
+    window.navigateChapter = navigateChapter;
+    window.navigateVerse = navigateVerse;
+    window.handlePrevClick = handlePrevClick;
+    window.handleNextClick = handleNextClick;
+    window.onViewModeChange = onViewModeChange;
+    window.onVerseSelectChange = onVerseSelectChange;
+    window.onVerseClick = onVerseClick;
+    window.handleHighlight = handleHighlight;
+    window.handleRemoveHighlight = handleRemoveHighlight;
+    window.handleAddNote = handleAddNote;
+    window.handleToggleBookmark = handleToggleBookmark;
+    window.jumpToVerse = jumpToVerse;
+    window.handleBibleSearch = handleBibleSearch;
+    window.goToSearchResult = goToSearchResult;
+    window.closeSearchResults = closeSearchResults;
+    window.openBibleAt = openBibleAt;
+  })();
+</script>

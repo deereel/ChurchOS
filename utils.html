@@ -1,0 +1,105 @@
+<script>
+  // ---------- Persistent local cache ----------
+  // CACHE_VERSION starts from whatever this browser last saw, and gets
+  // reconciled against the server's version once per login (see
+  // applyCacheVersion, called from auth.html's enterApp()). If they
+  // differ, every previously cached entry is wiped automatically —
+  // this is what "Force Cache Refresh For All Users" in the spreadsheet
+  // menu triggers.
+  let CACHE_VERSION = localStorage.getItem('churchos_cache_version_local') || 'v1';
+  let CACHE_PREFIX = 'churchos_cache_' + CACHE_VERSION + '_';
+
+  function applyCacheVersion(remoteVersion) {
+    if (!remoteVersion) return;
+    const stored = localStorage.getItem('churchos_cache_version_local');
+    if (stored !== remoteVersion) {
+      for (let i = localStorage.length - 1; i >= 0; i--) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf('churchos_cache_') === 0) localStorage.removeItem(k);
+      }
+      localStorage.setItem('churchos_cache_version_local', remoteVersion);
+      if (typeof idbClearBibleDB === 'function') idbClearBibleDB(); // wipe stale Bible cache too
+    }
+    CACHE_VERSION = remoteVersion;
+    CACHE_PREFIX = 'churchos_cache_' + CACHE_VERSION + '_';
+  }
+
+  function cacheGetJSON(key) {
+    try {
+      const raw = localStorage.getItem(CACHE_PREFIX + key);
+      return raw ? JSON.parse(raw) : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function cacheSetJSON(key, value) {
+    try {
+      localStorage.setItem(CACHE_PREFIX + key, JSON.stringify(value));
+    } catch (e) {
+      // Storage full or blocked — fail silently, app still works uncached.
+    }
+  }
+
+  function cacheRemove(key) {
+    try { localStorage.removeItem(CACHE_PREFIX + key); } catch (e) {}
+  }
+
+  function cacheClearAll(prefixFilter) {
+    const toRemove = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.indexOf(CACHE_PREFIX + (prefixFilter || '')) === 0) toRemove.push(k);
+    }
+    toRemove.forEach(function (k) { localStorage.removeItem(k); });
+  }
+
+  function showToast(message, type) {
+    type = type || 'success';
+    const el = document.createElement('div');
+    el.className = `alert alert-${type} position-fixed bottom-0 end-0 m-3 shadow`;
+    el.style.zIndex = 9999;
+    el.textContent = message;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 3000);
+  }
+
+  function handleApiError(err) {
+    console.error(err);
+    showToast('Something went wrong: ' + err, 'danger');
+  }
+
+  function setButtonLoading(btn, isLoading) {
+    if (!btn) return;
+    if (isLoading) {
+      if (btn.dataset.loading === 'true') return;
+      btn.dataset.loading = 'true';
+      btn.dataset.originalHtml = btn.innerHTML;
+      btn.disabled = true;
+      btn.innerHTML = '<span class="spinner-border spinner-border-sm" role="status" aria-hidden="true"></span>';
+    } else {
+      btn.dataset.loading = 'false';
+      btn.disabled = false;
+      if (btn.dataset.originalHtml !== undefined) {
+        btn.innerHTML = btn.dataset.originalHtml;
+      }
+    }
+  }
+
+  // Human-friendly relative time for "last updated" indicators (e.g. Reports page)
+  function formatRelativeTime(isoString) {
+    if (!isoString) return 'never';
+    const then = new Date(isoString).getTime();
+    const now = Date.now();
+    const diffSec = Math.floor((now - then) / 1000);
+    if (diffSec < 5) return 'just now';
+    if (diffSec < 60) return diffSec + 's ago';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return diffMin + (diffMin === 1 ? ' minute ago' : ' minutes ago');
+    const diffHour = Math.floor(diffMin / 60);
+    if (diffHour < 24) return diffHour + (diffHour === 1 ? ' hour ago' : ' hours ago');
+    const diffDay = Math.floor(diffHour / 24);
+    if (diffDay < 7) return diffDay + (diffDay === 1 ? ' day ago' : ' days ago');
+    return new Date(isoString).toLocaleString();
+  }
+</script>

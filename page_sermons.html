@@ -1,0 +1,614 @@
+<div class="container-fluid">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <h2>Sermons</h2>
+    <button class="btn btn-primary" id="newSermonBtn" onclick="sermonOpenComposer()" style="display:none;">
+      <i class="bi bi-plus-lg me-1"></i> New Sermon
+    </button>
+  </div>
+
+  <div class="row">
+    <div class="col-lg-4 mb-3">
+      <div class="card mb-3">
+        <div class="card-body">
+          <h6 class="card-title text-muted">Upcoming</h6>
+          <div id="sermonsUpcomingList"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-body">
+          <h6 class="card-title text-muted">Past</h6>
+          <div id="sermonsPastList"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-8 mb-3">
+      <div class="card">
+        <div class="card-body">
+          <div id="sermonDetailEmpty" class="text-muted text-center py-5">
+            Select a sermon on the left to view it.
+          </div>
+          <div id="sermonDetailContent" style="display:none;">
+            <div class="d-flex justify-content-between align-items-start mb-2">
+              <div>
+                <h4 id="sermonDetailTitle" class="mb-1"></h4>
+                <div class="text-muted small" id="sermonDetailMeta"></div>
+              </div>
+              <div id="sermonDetailActions"></div>
+            </div>
+            <hr>
+            <div id="sermonDetailBody" style="line-height:1.9; font-size:1.05rem;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Composer Modal -->
+<div class="modal fade" id="sermonComposerModal" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="sermonComposerTitle">New Sermon</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="sermonFormId">
+        <div class="row g-2 mb-2">
+          <div class="col-md-8">
+            <label class="form-label small">Title</label>
+            <input type="text" id="sermonFormTitle" class="form-control" placeholder="e.g. Walking in Faith">
+          </div>
+          <div class="col-md-4">
+            <label class="form-label small">Service Date</label>
+            <input type="date" id="sermonFormDate" class="form-control">
+          </div>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Default Bible Translation</label>
+          <select id="sermonFormTranslation" class="form-select" style="max-width:220px;"></select>
+        </div>
+
+        <div class="mb-2">
+          <label class="form-label small">Notes</label>
+          <textarea id="sermonFormContent" class="form-control" rows="10" placeholder="Write your sermon notes here. Use the Insert Verse tool below to add clickable Bible references."></textarea>
+        </div>
+
+        <div class="card bg-light">
+          <div class="card-body">
+            <div class="row g-2 align-items-end">
+              <div class="col-md-3">
+                <label class="form-label small">Book</label>
+                <select id="sermonInsertBook" class="form-select form-select-sm" onchange="sermonOnInsertBookChange()"></select>
+              </div>
+              <div class="col-md-2">
+                <label class="form-label small">Chapter</label>
+                <select id="sermonInsertChapter" class="form-select form-select-sm"></select>
+              </div>
+              <div class="col-md-2">
+                <label class="form-label small">Verse</label>
+                <input type="number" id="sermonInsertVerseFrom" class="form-control form-control-sm" min="1">
+              </div>
+              <div class="col-md-2">
+                <label class="form-label small">To (optional)</label>
+                <input type="number" id="sermonInsertVerseTo" class="form-control form-control-sm" min="1">
+              </div>
+              <div class="col-md-3">
+                <button class="btn btn-sm btn-outline-primary w-100" onclick="sermonInsertVerseTag()">Insert Verse</button>
+              </div>
+            </div>
+            <p class="small text-muted mb-0 mt-2">Inserts a clickable tag like <code>[[John 3:16]]</code> or <code>[[John 3:16-18]]</code> at your cursor.</p>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-primary" onclick="sermonSaveComposer(this)">Save Sermon</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Verse Popup Modal -->
+<div class="modal fade" id="sermonVerseModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="sermonVerseModalTitle">Verse</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body" id="sermonVerseModalBody" style="max-height:60vh; overflow-y:auto;"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const pageAtLoad = 'sermons';
+
+    const S = window.__sermonsState = window.__sermonsState || {
+      loaded: false,
+      sermonsData: [],
+      bibleIndexData: null,
+      sortedBooks: [],
+      chapterCache: {},      // in-memory chapter cache, shared across popups on this page
+      highlightsCache: null  // in-memory highlights cache, avoids refetching every popup open
+    };
+
+    let sermonsData = S.sermonsData;
+    let sermonComposerModalInstance = null;
+    let sermonVerseModalInstance = null;
+    let sermonBibleIndexData = S.bibleIndexData || { translations: [], books: [] };
+    let sermonSortedBooks = S.sortedBooks || [];
+    const SERMON_VERSE_COLORS = ['yellow', 'green', 'blue', 'pink'];
+
+    function isSermonManager() {
+      return window.currentUser.role === 'PASTOR' ||
+             window.currentUser.role === 'PASTOR_II' ||
+             window.currentUser.role === 'SUPER_ADMIN';
+    }
+
+    // ---------- Release-time helper (client-side hint only; the real
+    // enforcement happens server-side in getSermons()) ----------
+    function isBeforeRelease(serviceDate) {
+      if (!serviceDate) return false;
+      const release = new Date(serviceDate + 'T09:00:00');
+      return new Date() < release;
+    }
+
+    function init_sermons() {
+      sermonComposerModalInstance = new bootstrap.Modal(document.getElementById('sermonComposerModal'));
+      sermonVerseModalInstance = new bootstrap.Modal(document.getElementById('sermonVerseModal'));
+
+      const canManage = isSermonManager();
+      document.getElementById('newSermonBtn').style.display = canManage ? '' : 'none';
+
+      document.getElementById('sermonDetailEmpty').style.display = 'block';
+      document.getElementById('sermonDetailContent').style.display = 'none';
+
+      if (S.loaded) {
+        populateComposerBibleDropdowns();
+        renderSermonLists();
+        return;
+      }
+
+      loadSermonBibleIndex();
+      loadSermons();
+    }
+
+    function loadSermonBibleIndex() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res || !res.success) return;
+          sermonBibleIndexData = res.data;
+          sermonSortedBooks = [...sermonBibleIndexData.books].sort((a, b) => a.order - b.order);
+          S.bibleIndexData = sermonBibleIndexData;
+          S.sortedBooks = sermonSortedBooks;
+          populateComposerBibleDropdowns();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetBibleIndex(localStorage.getItem(SESSION_KEY));
+    }
+
+    function populateComposerBibleDropdowns() {
+      if (!sermonBibleIndexData || !sermonBibleIndexData.translations || !sermonBibleIndexData.translations.length) return;
+
+      const translations = sermonBibleIndexData.translations;
+      const transSel = document.getElementById('sermonFormTranslation');
+      transSel.innerHTML = translations.map(t => `<option value="${t.code}">${t.name}</option>`).join('');
+      transSel.value = translations.some(t => t.code === 'KJV') ? 'KJV' : translations[0].code;
+
+      const bookSel = document.getElementById('sermonInsertBook');
+      bookSel.innerHTML = sermonSortedBooks.map(b => `<option value="${b.name}">${b.name}</option>`).join('');
+      sermonOnInsertBookChange();
+    }
+
+    function sermonOnInsertBookChange() {
+      const book = sermonSortedBooks.find(b => b.name === document.getElementById('sermonInsertBook').value);
+      const chapterSel = document.getElementById('sermonInsertChapter');
+      chapterSel.innerHTML = '';
+      if (!book) return;
+      for (let i = 1; i <= book.chapters; i++) {
+        const opt = document.createElement('option');
+        opt.value = i;
+        opt.textContent = 'Chapter ' + i;
+        chapterSel.appendChild(opt);
+      }
+    }
+
+    function sermonInsertVerseTag() {
+      const book = document.getElementById('sermonInsertBook').value;
+      const chapter = document.getElementById('sermonInsertChapter').value;
+      const verseFrom = document.getElementById('sermonInsertVerseFrom').value;
+      const verseTo = document.getElementById('sermonInsertVerseTo').value;
+
+      if (!book || !chapter || !verseFrom) { showToast('Choose a book, chapter, and starting verse', 'danger'); return; }
+
+      const tag = (verseTo && parseInt(verseTo, 10) > parseInt(verseFrom, 10))
+        ? `[[${book} ${chapter}:${verseFrom}-${verseTo}]]`
+        : `[[${book} ${chapter}:${verseFrom}]]`;
+
+      const textarea = document.getElementById('sermonFormContent');
+      const start = textarea.selectionStart;
+      const end = textarea.selectionEnd;
+      const before = textarea.value.substring(0, start);
+      const after = textarea.value.substring(end);
+      textarea.value = before + tag + after;
+      textarea.focus();
+      textarea.selectionStart = textarea.selectionEnd = start + tag.length;
+
+      document.getElementById('sermonInsertVerseFrom').value = '';
+      document.getElementById('sermonInsertVerseTo').value = '';
+    }
+
+    function loadSermons() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res || !res.success) { showToast(res ? res.error : 'No response', 'danger'); return; }
+          sermonsData = res.data;
+          S.sermonsData = sermonsData;
+          S.loaded = true;
+          renderSermonLists();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetSermons(localStorage.getItem(SESSION_KEY));
+    }
+
+    function renderSermonLists() {
+      const todayStr = new Date().toISOString().split('T')[0];
+      const upcoming = sermonsData.filter(s => s.ServiceDate >= todayStr).sort((a, b) => a.ServiceDate.localeCompare(b.ServiceDate));
+      const past = sermonsData.filter(s => s.ServiceDate < todayStr);
+
+      const upcomingEl = document.getElementById('sermonsUpcomingList');
+      const pastEl = document.getElementById('sermonsPastList');
+
+      upcomingEl.innerHTML = upcoming.length
+        ? upcoming.map(sermonListItemHtml).join('')
+        : '<p class="text-muted small mb-0">No upcoming sermons.</p>';
+
+      pastEl.innerHTML = past.length
+        ? past.map(sermonListItemHtml).join('')
+        : '<p class="text-muted small mb-0">No past sermons yet.</p>';
+    }
+
+    function sermonListItemHtml(s) {
+      // Only the poster ever sees this badge — everyone else simply never
+      // receives the sermon in the payload until 9am on ServiceDate.
+      const mine = s.PostedByUserID === window.currentUser.userId;
+      const hiddenBadge = (mine && isBeforeRelease(s.ServiceDate))
+        ? '<span class="badge bg-warning text-dark ms-1">Hidden from others until 9am</span>'
+        : '';
+
+      return `
+        <div class="border-bottom py-2" style="cursor:pointer;" onclick="sermonViewSermon('${s.SermonID}')">
+          <div class="fw-semibold">${s.Title}${hiddenBadge}</div>
+          <div class="text-muted small">${s.ServiceDate}</div>
+        </div>`;
+    }
+
+    function sermonViewSermon(sermonId) {
+      const s = sermonsData.find(x => x.SermonID === sermonId);
+      if (!s) return;
+
+      document.getElementById('sermonDetailEmpty').style.display = 'none';
+      document.getElementById('sermonDetailContent').style.display = 'block';
+      document.getElementById('sermonDetailTitle').textContent = s.Title;
+      document.getElementById('sermonDetailMeta').textContent = s.ServiceDate + ' — ' + (s.PostedByName || 'Unknown');
+
+      const canManage = isSermonManager();
+      document.getElementById('sermonDetailActions').innerHTML = canManage ? `
+        <button class="btn btn-sm btn-outline-secondary" onclick="sermonOpenComposer('${s.SermonID}')"><i class="bi bi-pencil"></i></button>
+        <button class="btn btn-sm btn-outline-danger" onclick="sermonConfirmDelete('${s.SermonID}', this)"><i class="bi bi-trash"></i></button>
+      ` : '';
+
+      document.getElementById('sermonDetailBody').innerHTML = sermonRenderContent(s.Content, s.DefaultTranslation || 'KJV');
+    }
+
+    function sermonRenderContent(content, defaultTranslation) {
+      const escaped = (content || '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+      const withBreaks = escaped.replace(/\n/g, '<br>');
+
+      return withBreaks.replace(/\[\[([1-3]?\s?[A-Za-z]+)\s+(\d+):(\d+)(?:-(\d+))?\]\]/g,
+        function (match, book, chapter, verseFrom, verseTo) {
+          const label = verseTo ? `${book} ${chapter}:${verseFrom}-${verseTo}` : `${book} ${chapter}:${verseFrom}`;
+          const to = verseTo || verseFrom;
+          return '<span class="sermon-verse-tag" style="color:#0d6efd; cursor:pointer; text-decoration:underline;" onclick="sermonOpenVersePopup(\'' + book + '\', ' + chapter + ', ' + verseFrom + ', ' + to + ', \'' + defaultTranslation + '\')">' + label + '</span>';
+        });
+    }
+
+    // ---------- Chapter cache (shared with the Bible tab's own cache) ----------
+
+    function sermonChapterCacheKey(translationCode, bookName, chapter) {
+      return translationCode + '|' + bookName + '|' + chapter;
+    }
+
+    function getCachedChapter(translationCode, bookName, chapter) {
+      // Fully preloaded translation (KJV) — served straight from memory.
+      const fullCache = window.__fullBibleCache && window.__fullBibleCache[translationCode];
+      const fullChapter = fullCache && fullCache.books[bookName] && fullCache.books[bookName][chapter];
+      if (fullChapter) return fullChapter;
+
+      const key = sermonChapterCacheKey(translationCode, bookName, chapter);
+      if (S.chapterCache[key]) return S.chapterCache[key];
+      const persisted = cacheGetJSON('bible_chapter_' + key);
+      if (persisted) {
+        S.chapterCache[key] = persisted;
+        return persisted;
+      }
+      return null;
+    }
+
+    function setCachedChapter(translationCode, bookName, chapter, data) {
+      const key = sermonChapterCacheKey(translationCode, bookName, chapter);
+      S.chapterCache[key] = data;
+      cacheSetJSON('bible_chapter_' + key, data);
+    }
+
+    function sermonOpenVersePopup(book, chapter, verseFrom, verseTo, translation) {
+      document.getElementById('sermonVerseModalTitle').textContent =
+        book + ' ' + chapter + ':' + (verseFrom === verseTo ? verseFrom : verseFrom + '-' + verseTo);
+
+      const cached = getCachedChapter(translation, book, chapter);
+      if (cached) {
+        sermonVerseModalInstance.show();
+        sermonRenderChapterIntoPopup(cached, verseFrom, verseTo);
+        return;
+      }
+
+      document.getElementById('sermonVerseModalBody').innerHTML = '<p class="text-muted">Loading...</p>';
+      sermonVerseModalInstance.show();
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res || !res.success) {
+            document.getElementById('sermonVerseModalBody').innerHTML = `<p class="text-danger">${res ? res.error : 'No response'}</p>`;
+            return;
+          }
+          setCachedChapter(translation, book, chapter, res.data);
+          sermonRenderChapterIntoPopup(res.data, verseFrom, verseTo);
+        })
+        .withFailureHandler(function (err) {
+          document.getElementById('sermonVerseModalBody').innerHTML = `<p class="text-danger">${err.message || err}</p>`;
+        })
+        .apiGetBibleChapter(translation, book, chapter, localStorage.getItem(SESSION_KEY));
+    }
+
+    function sermonRenderChapterIntoPopup(chapterData, verseFrom, verseTo) {
+      const verses = chapterData.verses.filter(v => v.verse >= verseFrom && v.verse <= verseTo);
+      if (verses.length === 0) {
+        document.getElementById('sermonVerseModalBody').innerHTML = '<p class="text-muted">Verse not found.</p>';
+        return;
+      }
+
+      // Highlights are fetched once per page visit and reused after that —
+      // sermonHandleHighlight/RemoveHighlight below keep this cache in sync.
+      if (S.highlightsCache) {
+        sermonRenderVersePopup(verses, S.highlightsCache);
+        return;
+      }
+
+      google.script.run
+        .withSuccessHandler(function (hlRes) {
+          const highlights = {};
+          if (hlRes && hlRes.success) hlRes.data.forEach(h => { highlights[h.VerseId] = h.Color; });
+          S.highlightsCache = highlights;
+          sermonRenderVersePopup(verses, highlights);
+        })
+        .withFailureHandler(function () { sermonRenderVersePopup(verses, {}); })
+        .apiGetBibleHighlights(localStorage.getItem(SESSION_KEY));
+    }
+
+    function sermonHighlightColorCss(color) {
+      const map = { yellow: '#fff3b0', green: '#c8f7c5', blue: '#c5e0f7', pink: '#f7c5e0' };
+      return map[color] || '';
+    }
+
+    function sermonRenderVersePopup(verses, highlights) {
+      const body = document.getElementById('sermonVerseModalBody');
+      body.innerHTML = verses.map(v => `
+        <div class="mb-3 pb-2 border-bottom" id="sermon-verse-${v.id}" style="background:${highlights[v.id] ? sermonHighlightColorCss(highlights[v.id]) : 'transparent'}; padding:6px; border-radius:4px;">
+          <div class="mb-2"><span class="text-muted small align-top">${v.verse}</span> ${v.text}</div>
+          <div class="mb-1">
+            ${SERMON_VERSE_COLORS.map(c => `<button class="btn btn-sm me-1" style="background:${sermonHighlightColorCss(c)}; width:24px; height:24px; padding:0;" onclick="sermonHandleHighlight('${v.id}', '${v.reference.replace(/'/g, "\\'")}', '${c}')"></button>`).join('')}
+            <button class="btn btn-sm btn-outline-secondary" onclick="sermonHandleRemoveHighlight('${v.id}')"><i class="bi bi-x"></i></button>
+          </div>
+          <div class="btn-group btn-group-sm">
+            <button class="btn btn-outline-primary" onclick="sermonHandleAddNote('${v.id}', '${v.reference.replace(/'/g, "\\'")}')"><i class="bi bi-pencil"></i> Note</button>
+            <button class="btn btn-outline-primary" onclick="sermonHandleToggleBookmark('${v.id}', '${v.reference.replace(/'/g, "\\'")}')"><i class="bi bi-bookmark"></i> Bookmark</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function sermonHandleHighlight(verseId, reference, color) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res || !res.success) { showToast(res ? res.error : 'No response', 'danger'); return; }
+          const el = document.getElementById('sermon-verse-' + verseId);
+          if (el) el.style.background = sermonHighlightColorCss(color);
+          if (!S.highlightsCache) S.highlightsCache = {};
+          S.highlightsCache[verseId] = color;
+        })
+        .withFailureHandler(handleApiError)
+        .apiSetBibleHighlight(verseId, reference, color, localStorage.getItem(SESSION_KEY));
+    }
+
+    function sermonHandleRemoveHighlight(verseId) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res || !res.success) { showToast(res ? res.error : 'No response', 'danger'); return; }
+          const el = document.getElementById('sermon-verse-' + verseId);
+          if (el) el.style.background = 'transparent';
+          if (S.highlightsCache) delete S.highlightsCache[verseId];
+        })
+        .withFailureHandler(handleApiError)
+        .apiRemoveBibleHighlight(verseId, localStorage.getItem(SESSION_KEY));
+    }
+
+    function sermonHandleAddNote(verseId, reference) {
+      const noteText = prompt('Note for ' + reference + ':');
+      if (!noteText) return;
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res || !res.success) { showToast(res ? res.error : 'No response', 'danger'); return; }
+          showToast('Note saved');
+        })
+        .withFailureHandler(handleApiError)
+        .apiAddBibleNote(verseId, reference, noteText, localStorage.getItem(SESSION_KEY));
+    }
+
+    function sermonHandleToggleBookmark(verseId, reference) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res || !res.success) { showToast(res ? res.error : 'No response', 'danger'); return; }
+          showToast(res.data.bookmarked ? 'Bookmarked' : 'Bookmark removed');
+        })
+        .withFailureHandler(handleApiError)
+        .apiToggleBibleBookmark(verseId, reference, localStorage.getItem(SESSION_KEY));
+    }
+
+    function sermonOpenComposer(sermonId) {
+      document.getElementById('sermonFormId').value = '';
+      document.getElementById('sermonFormTitle').value = '';
+      document.getElementById('sermonFormDate').value = '';
+      document.getElementById('sermonFormContent').value = '';
+      document.getElementById('sermonComposerTitle').textContent = 'New Sermon';
+
+      if (sermonId) {
+        const s = sermonsData.find(x => x.SermonID === sermonId);
+        if (s) {
+          document.getElementById('sermonFormId').value = s.SermonID;
+          document.getElementById('sermonFormTitle').value = s.Title;
+          document.getElementById('sermonFormDate').value = s.ServiceDate;
+          document.getElementById('sermonFormContent').value = s.Content;
+          document.getElementById('sermonFormTranslation').value = s.DefaultTranslation || 'KJV';
+          document.getElementById('sermonComposerTitle').textContent = 'Edit Sermon';
+        }
+      }
+      sermonComposerModalInstance.show();
+    }
+
+    function sermonSaveComposer() {
+      const sermonId = document.getElementById('sermonFormId').value;
+      const data = {
+        Title: document.getElementById('sermonFormTitle').value.trim(),
+        ServiceDate: document.getElementById('sermonFormDate').value,
+        Content: document.getElementById('sermonFormContent').value,
+        DefaultTranslation: document.getElementById('sermonFormTranslation').value
+      };
+
+      if (!data.Title) { showToast('Title is required', 'danger'); return; }
+      if (!data.ServiceDate) { showToast('Service date is required', 'danger'); return; }
+
+      const token = localStorage.getItem(SESSION_KEY);
+      if (sermonId) {
+        google.script.run
+          .withSuccessHandler(function (res) {
+            if (!res.success) { showToast(res.error, 'danger'); return; }
+            showToast('Sermon updated');
+            sermonComposerModalInstance.hide();
+            loadSermons();
+          })
+          .withFailureHandler(handleApiError)
+          .apiUpdateSermon(sermonId, data, token);
+      } else {
+        google.script.run
+          .withSuccessHandler(function (res) {
+            if (!res.success) { showToast(res.error, 'danger'); return; }
+            showToast('Sermon posted');
+            sermonComposerModalInstance.hide();
+            loadSermons();
+          })
+          .withFailureHandler(handleApiError)
+          .apiCreateSermon(data, token);
+      }
+    }
+
+    function sermonConfirmDelete(sermonId) {
+      if (!confirm('Delete this sermon note?')) return;
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Sermon deleted');
+          document.getElementById('sermonDetailEmpty').style.display = 'block';
+          document.getElementById('sermonDetailContent').style.display = 'none';
+          loadSermons();
+        })
+        .withFailureHandler(handleApiError)
+        .apiDeleteSermon(sermonId, localStorage.getItem(SESSION_KEY));
+    }
+
+    function sermonSaveComposer(btn) {
+      const sermonId = document.getElementById('sermonFormId').value;
+      const data = {
+        Title: document.getElementById('sermonFormTitle').value.trim(),
+        ServiceDate: document.getElementById('sermonFormDate').value,
+        Content: document.getElementById('sermonFormContent').value,
+        DefaultTranslation: document.getElementById('sermonFormTranslation').value
+      };
+
+      if (!data.Title) { showToast('Title is required', 'danger'); return; }
+      if (!data.ServiceDate) { showToast('Service date is required', 'danger'); return; }
+
+      setButtonLoading(btn, true);
+      const token = localStorage.getItem(SESSION_KEY);
+      if (sermonId) {
+        google.script.run
+          .withSuccessHandler(function (res) {
+            setButtonLoading(btn, false);
+            if (!res.success) { showToast(res.error, 'danger'); return; }
+            showToast('Sermon updated');
+            sermonComposerModalInstance.hide();
+            loadSermons();
+          })
+          .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+          .apiUpdateSermon(sermonId, data, token);
+      } else {
+        google.script.run
+          .withSuccessHandler(function (res) {
+            setButtonLoading(btn, false);
+            if (!res.success) { showToast(res.error, 'danger'); return; }
+            showToast('Sermon posted');
+            sermonComposerModalInstance.hide();
+            loadSermons();
+          })
+          .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+          .apiCreateSermon(data, token);
+      }
+    }
+
+    function sermonConfirmDelete(sermonId, btn) {
+      if (!confirm('Delete this sermon note?')) return;
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Sermon deleted');
+          document.getElementById('sermonDetailEmpty').style.display = 'block';
+          document.getElementById('sermonDetailContent').style.display = 'none';
+          loadSermons();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiDeleteSermon(sermonId, localStorage.getItem(SESSION_KEY));
+    }
+
+    window.init_sermons = init_sermons;
+    window.sermonOnInsertBookChange = sermonOnInsertBookChange;
+    window.sermonInsertVerseTag = sermonInsertVerseTag;
+    window.sermonViewSermon = sermonViewSermon;
+    window.sermonOpenVersePopup = sermonOpenVersePopup;
+    window.sermonHandleHighlight = sermonHandleHighlight;
+    window.sermonHandleRemoveHighlight = sermonHandleRemoveHighlight;
+    window.sermonHandleAddNote = sermonHandleAddNote;
+    window.sermonHandleToggleBookmark = sermonHandleToggleBookmark;
+    window.sermonOpenComposer = sermonOpenComposer;
+    window.sermonSaveComposer = sermonSaveComposer;
+    window.sermonConfirmDelete = sermonConfirmDelete;
+  })();
+</script>

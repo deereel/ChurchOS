@@ -1,0 +1,383 @@
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+<div class="container-fluid">
+  <div class="d-flex justify-content-between align-items-center mb-2">
+    <h2 class="mb-0">Reports</h2>
+    <button class="btn btn-outline-primary" id="downloadPdfBtn" onclick="downloadReportPdf(this)">
+      <i class="bi bi-file-earmark-pdf me-1"></i> Download PDF Report
+    </button>
+  </div>
+
+  <div class="d-flex align-items-center gap-2 mb-4">
+    <span class="text-muted small" id="reportsLastUpdated">Last updated: —</span>
+    <button class="btn btn-sm btn-outline-secondary" id="reloadReportsBtn" onclick="reloadReportsData(this)">
+      <i class="bi bi-arrow-clockwise me-1"></i> Reload Data
+    </button>
+  </div>
+
+  <div id="reportsChurchSelectorWrap" class="mb-3" style="display:none;">
+    <label class="form-label small">Viewing Church</label>
+    <select id="reportsChurchSelector" class="form-select" style="max-width:320px;" onchange="onReportsChurchChange()"></select>
+  </div>
+
+  <div id="reportsGate" class="alert alert-warning" style="display:none;"></div>
+
+  <div id="reportsContent" style="display:none;">
+    <div class="row mb-3">
+      <div class="col-lg-3 mb-3">
+        <div class="card"><div class="card-body">
+          <div class="text-muted small">Total Members</div>
+          <h3 id="stat-total-members">0</h3>
+        </div></div>
+      </div>
+      <div class="col-lg-3 mb-3">
+        <div class="card"><div class="card-body">
+          <div class="text-muted small">Giving This Year</div>
+          <h3 id="stat-year-giving">₦0</h3>
+        </div></div>
+      </div>
+      <div class="col-lg-3 mb-3">
+        <div class="card"><div class="card-body">
+          <div class="text-muted small">Giving This Month</div>
+          <h3 id="stat-month-giving">₦0</h3>
+        </div></div>
+      </div>
+      <div class="col-lg-3 mb-3">
+        <div class="card"><div class="card-body">
+          <div class="text-muted small">Visitor Conversion</div>
+          <h3 id="stat-conversion">0%</h3>
+          <div class="text-muted small" id="stat-conversion-detail"></div>
+        </div></div>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="col-lg-6 mb-3">
+        <div class="card">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <h5 class="card-title mb-0">Membership Growth</h5>
+              <button class="btn btn-sm btn-outline-secondary" onclick="exportCsv('membershipGrowth')">
+                <i class="bi bi-download"></i> CSV
+              </button>
+            </div>
+            <canvas id="growthChart" height="200"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-6 mb-3">
+        <div class="card">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <h5 class="card-title mb-0">Attendance Trends</h5>
+              <button class="btn btn-sm btn-outline-secondary" onclick="exportCsv('attendanceTrends')">
+                <i class="bi bi-download"></i> CSV
+              </button>
+            </div>
+            <canvas id="attendanceChart" height="200"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-6 mb-3">
+        <div class="card">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <h5 class="card-title mb-0">Giving Trends (this year)</h5>
+              <button class="btn btn-sm btn-outline-secondary" onclick="exportCsv('givingTrends')">
+                <i class="bi bi-download"></i> CSV
+              </button>
+            </div>
+            <canvas id="givingChart" height="200"></canvas>
+          </div>
+        </div>
+      </div>
+
+      <div class="col-lg-6 mb-3">
+        <div class="card">
+          <div class="card-body">
+            <div class="d-flex justify-content-between align-items-center mb-2">
+              <h5 class="card-title mb-0">Department Breakdown</h5>
+              <button class="btn btn-sm btn-outline-secondary" onclick="exportCsv('departmentBreakdown')">
+                <i class="bi bi-download"></i> CSV
+              </button>
+            </div>
+            <canvas id="departmentChart" height="200"></canvas>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const pageAtLoad = 'reports';
+
+    // S.loaded gates the network call; S.fetchedAt is the moment that last
+    // succeeded. Switching tabs away and back just repaints from S.data —
+    // it never silently refetches. The person controls freshness with the
+    // Reload Data button instead.
+    const S = window.__reportsState = window.__reportsState || {
+      loaded: false,
+      data: null,
+      fetchedAt: null,
+      selectedChurchId: null,
+      superAdminChurches: []
+    };
+
+    let growthChartInstance = null;
+    let attendanceChartInstance = null;
+    let givingChartInstance = null;
+    let departmentChartInstance = null;
+    let lastUpdatedTimerId = null;
+
+    function isSuperAdmin() { return window.currentUser.role === 'SUPER_ADMIN'; }
+    function targetChurchId() { return isSuperAdmin() ? S.selectedChurchId : undefined; }
+
+    function init_reports() {
+      renderLastUpdated();
+      startLastUpdatedTicker();
+
+      if (isSuperAdmin()) {
+        document.getElementById('reportsChurchSelectorWrap').style.display = 'block';
+        if (S.superAdminChurches.length) {
+          populateChurchSelector();
+          if (S.loaded) { renderAll(); return; }
+          loadData();
+        } else {
+          loadSuperAdminChurches();
+        }
+        return;
+      }
+
+      if (S.loaded) { renderAll(); return; }
+      loadData();
+    }
+
+    // Keeps the "3 minutes ago" text moving while the person sits on this
+    // tab, without ever touching the network. Cleared automatically next
+    // time this IIFE re-runs (switchPage() replaces the whole script tag).
+    function startLastUpdatedTicker() {
+      if (lastUpdatedTimerId) clearInterval(lastUpdatedTimerId);
+      lastUpdatedTimerId = setInterval(function () {
+        if (currentPage !== pageAtLoad) { clearInterval(lastUpdatedTimerId); return; }
+        renderLastUpdated();
+      }, 30000);
+    }
+
+    function renderLastUpdated() {
+      const el = document.getElementById('reportsLastUpdated');
+      if (!el) return;
+      el.textContent = S.fetchedAt ? ('Last updated: ' + formatRelativeTime(S.fetchedAt)) : 'Last updated: —';
+    }
+
+    function loadSuperAdminChurches() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.superAdminChurches = res.data.filter(c => c.Status !== 'DELETED');
+          if (!S.selectedChurchId && S.superAdminChurches.length) S.selectedChurchId = S.superAdminChurches[0].ChurchID;
+          populateChurchSelector();
+          loadData();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetChurches(localStorage.getItem(SESSION_KEY));
+    }
+
+    function populateChurchSelector() {
+      const sel = document.getElementById('reportsChurchSelector');
+      sel.innerHTML = S.superAdminChurches.map(c => `<option value="${c.ChurchID}">${c.Name}</option>`).join('');
+      sel.value = S.selectedChurchId || '';
+    }
+
+    // Switching which church a Super Admin is viewing is a real change of
+    // context, not a tab switch — so this still fetches fresh data for the
+    // newly selected church, same as before.
+    function onReportsChurchChange() {
+      S.selectedChurchId = document.getElementById('reportsChurchSelector').value;
+      S.loaded = false;
+      loadData();
+    }
+
+    function loadData(btn) {
+      if (btn) setButtonLoading(btn, true);
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (btn) setButtonLoading(btn, false);
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) {
+            document.getElementById('reportsGate').textContent = res.error;
+            document.getElementById('reportsGate').style.display = 'block';
+            document.getElementById('reportsContent').style.display = 'none';
+            return;
+          }
+          S.data = res.data;
+          S.loaded = true;
+          S.fetchedAt = res.data.generatedAt || new Date().toISOString();
+          document.getElementById('reportsGate').style.display = 'none';
+          document.getElementById('reportsContent').style.display = 'block';
+          renderLastUpdated();
+          renderAll();
+          if (btn) showToast('Reports data reloaded');
+        })
+        .withFailureHandler(function (err) {
+          if (btn) setButtonLoading(btn, false);
+          if (currentPage !== pageAtLoad) return;
+          handleApiError(err);
+        })
+        .apiGetReportsData(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    // Explicit manual refresh — the only way this page hits the network
+    // once initial data is loaded (besides a Super Admin switching church).
+    function reloadReportsData(btn) {
+      loadData(btn);
+    }
+
+    function renderAll() {
+      const d = S.data;
+      if (!d) return;
+
+      const lastMonth = d.membershipGrowth[d.membershipGrowth.length - 1];
+      document.getElementById('stat-total-members').textContent = lastMonth ? lastMonth.cumulative : 0;
+      document.getElementById('stat-year-giving').textContent = '₦' + d.givingTrends.yearTotal.toLocaleString();
+      document.getElementById('stat-month-giving').textContent = '₦' + d.givingTrends.thisMonthTotal.toLocaleString();
+      document.getElementById('stat-conversion').textContent = d.visitorConversion.conversionRate + '%';
+      document.getElementById('stat-conversion-detail').textContent =
+        d.visitorConversion.selfRegisteredAttended + ' of ' + d.visitorConversion.selfRegisteredTotal + ' self-registered visitors attended';
+
+      renderGrowthChart(d.membershipGrowth);
+      renderAttendanceChart(d.attendanceTrends);
+      renderGivingChart(d.givingTrends);
+      renderDepartmentChart(d.departmentBreakdown);
+    }
+
+    function renderGrowthChart(data) {
+      const ctx = document.getElementById('growthChart');
+      if (!ctx) return;
+      if (growthChartInstance) growthChartInstance.destroy();
+      growthChartInstance = new Chart(ctx.getContext('2d'), {
+        type: 'line',
+        data: {
+          labels: data.map(m => m.label),
+          datasets: [{ label: 'Total Members', data: data.map(m => m.cumulative), borderColor: '#0d6efd', backgroundColor: 'rgba(13,110,253,0.1)', fill: true, tension: 0.3 }]
+        },
+        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
+      });
+    }
+
+    function renderAttendanceChart(data) {
+      const ctx = document.getElementById('attendanceChart');
+      if (!ctx) return;
+      if (attendanceChartInstance) attendanceChartInstance.destroy();
+      attendanceChartInstance = new Chart(ctx.getContext('2d'), {
+        type: 'bar',
+        data: {
+          labels: data.map(a => a.date),
+          datasets: [{ label: 'Present', data: data.map(a => a.presentCount), backgroundColor: '#198754' }]
+        },
+        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
+      });
+    }
+
+    function renderGivingChart(data) {
+      const ctx = document.getElementById('givingChart');
+      if (!ctx) return;
+      if (givingChartInstance) givingChartInstance.destroy();
+      givingChartInstance = new Chart(ctx.getContext('2d'), {
+        type: 'bar',
+        data: {
+          labels: data.monthLabels,
+          datasets: [{ label: 'Income', data: data.monthlyTotals, backgroundColor: '#fd7e14' }]
+        },
+        options: { plugins: { legend: { display: false } }, scales: { y: { beginAtZero: true } } }
+      });
+    }
+
+    function renderDepartmentChart(data) {
+      const ctx = document.getElementById('departmentChart');
+      if (!ctx) return;
+      if (departmentChartInstance) departmentChartInstance.destroy();
+      const palette = ['#0d6efd','#198754','#fd7e14','#6f42c1','#d63384','#20c997','#ffc107','#dc3545'];
+      departmentChartInstance = new Chart(ctx.getContext('2d'), {
+        type: 'doughnut',
+        data: {
+          labels: data.map(d => d.department),
+          datasets: [{ data: data.map(d => d.count), backgroundColor: data.map((_, i) => palette[i % palette.length]) }]
+        },
+        options: { plugins: { legend: { position: 'bottom' } } }
+      });
+    }
+
+    // ---------- Exports ----------
+
+    function exportCsv(section) {
+      if (!S.data) return;
+      let rows = [];
+
+      if (section === 'membershipGrowth') {
+        rows.push(['Month', 'New Members', 'Cumulative Total']);
+        S.data.membershipGrowth.forEach(m => rows.push([m.label, m.newMembers, m.cumulative]));
+      } else if (section === 'attendanceTrends') {
+        rows.push(['Date', 'Service', 'Present']);
+        S.data.attendanceTrends.forEach(a => rows.push([a.date, a.name, a.presentCount]));
+      } else if (section === 'givingTrends') {
+        rows.push(['Month', 'Total']);
+        S.data.givingTrends.monthlyTotals.forEach((amt, i) => rows.push([S.data.givingTrends.monthLabels[i], amt]));
+      } else if (section === 'departmentBreakdown') {
+        rows.push(['Department', 'Members']);
+        S.data.departmentBreakdown.forEach(d => rows.push([d.department, d.count]));
+      }
+
+      const csv = rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = section + '.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    function downloadBase64Pdf(base64, fileName) {
+      const byteChars = atob(base64);
+      const byteNumbers = new Array(byteChars.length);
+      for (let i = 0; i < byteChars.length; i++) byteNumbers[i] = byteChars.charCodeAt(i);
+      const byteArray = new Uint8Array(byteNumbers);
+      const blob = new Blob([byteArray], { type: 'application/pdf' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = fileName;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+    }
+
+    function downloadReportPdf(btn) {
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          downloadBase64Pdf(res.data.base64, res.data.fileName);
+          showToast('Report downloaded — a copy was also saved to the church\'s Drive Reports folder');
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiGenerateReportPdf(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    window.init_reports = init_reports;
+    window.onReportsChurchChange = onReportsChurchChange;
+    window.reloadReportsData = reloadReportsData;
+    window.exportCsv = exportCsv;
+    window.downloadReportPdf = downloadReportPdf;
+  })();
+</script>

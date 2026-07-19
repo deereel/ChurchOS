@@ -1,0 +1,409 @@
+<div id="loginScreen" class="d-flex align-items-center justify-content-center" style="min-height:100vh;">
+  <div class="card shadow-sm" style="width: 360px;">
+    <div class="card-body p-4">
+
+      <!-- LOGIN FORM -->
+      <div id="loginForm">
+        <h4 class="mb-3 text-center">ChurchOS Login</h4>
+
+        <div class="btn-group w-100 mb-3" role="group">
+          <input type="radio" class="btn-check" name="loginMode" id="loginModeStaff" checked onchange="onLoginModeChange()">
+          <label class="btn btn-outline-primary btn-sm" for="loginModeStaff">Staff / Admin</label>
+
+          <input type="radio" class="btn-check" name="loginMode" id="loginModeMember" onchange="onLoginModeChange()">
+          <label class="btn btn-outline-primary btn-sm" for="loginModeMember">Church Member</label>
+        </div>
+
+        
+
+        <div class="mb-2" id="loginChurchPicker" style="display:none;">
+          <input type="text" id="loginDenomination" class="form-control mb-2" list="loginDenominationList"
+                 placeholder="Select Church" autocomplete="off" oninput="onLoginDenominationChange()" onchange="onLoginDenominationChange()">
+          <datalist id="loginDenominationList"></datalist>
+
+          <input type="text" id="loginChurch" class="form-control" list="loginChurchList"
+                 placeholder="Select parish" autocomplete="off">
+          <datalist id="loginChurchList"></datalist>
+        </div>
+
+        <div id="loginError" class="alert alert-danger py-2 small" style="display:none;"></div>
+
+        <div class="mb-3">
+          <label class="form-label small">Email</label>
+          <input type="email" id="loginEmail" class="form-control">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Password</label>
+          <div class="input-group">
+            <input type="password" id="loginPassword" class="form-control">
+            <button class="btn btn-outline-secondary" type="button" tabindex="-1" onclick="togglePasswordVisibility('loginPassword', this)">
+              <i class="bi bi-eye"></i>
+            </button>
+          </div>
+        </div>
+        <div class="form-check mb-3">
+          <input class="form-check-input" type="checkbox" id="rememberMe">
+          <label class="form-check-label small" for="rememberMe">Remember me</label>
+        </div>
+
+        <button class="btn btn-primary w-100 mb-2" onclick="handleLogin(this)">Login</button>
+        <div class="d-flex justify-content-between">
+          <a href="#" class="small" onclick="showForgotPassword(); return false;">Forgot password?</a>
+          <a href="#" class="small" onclick="toggleAuthForm('register'); return false;">Create account</a>
+        </div>
+      </div>
+
+      <!-- REGISTER FORM -->
+      <div id="registerForm" style="display:none;">
+        <h4 class="mb-3 text-center">Create Account</h4>
+
+        <div id="registerError" class="alert alert-danger py-2 small" style="display:none;"></div>
+        <div id="registerSuccess" class="alert alert-success py-2 small" style="display:none;"></div>
+
+        <div class="mb-3">
+          <label class="form-label small">Full Name</label>
+          <input type="text" id="registerName" class="form-control">
+        </div>
+        <div class="mb-3">
+          <label class="form-label small">Email</label>
+          <input type="email" id="registerEmail" class="form-control">
+        </div>
+        <div class="mb-3">
+          <label class="form-label small">Password</label>
+          <div class="input-group">
+            <input type="password" id="registerPassword" class="form-control">
+            <button class="btn btn-outline-secondary" type="button" tabindex="-1" onclick="togglePasswordVisibility('registerPassword', this)">
+              <i class="bi bi-eye"></i>
+            </button>
+          </div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label small">Church</label>
+          <select id="registerChurch" class="form-select"></select>
+        </div>
+
+        <button class="btn btn-primary w-100 mb-2" onclick="handleRegister(this)">Sign Up</button>
+        <div class="text-center">
+          <a href="#" class="small" onclick="toggleAuthForm('login'); return false;">Already have an account? Log in</a>
+        </div>
+      </div>
+
+      <!-- RESET PASSWORD FORM (shown only via emailed link) -->
+      <div id="resetForm" style="display:none;">
+        <h4 class="mb-3 text-center">Set New Password</h4>
+        <div id="resetError" class="alert alert-danger py-2 small" style="display:none;"></div>
+        <div class="mb-3">
+          <label class="form-label small">New Password</label>
+          <div class="input-group">
+            <input type="password" id="resetNewPassword" class="form-control">
+            <button class="btn btn-outline-secondary" type="button" tabindex="-1" onclick="togglePasswordVisibility('resetNewPassword', this)">
+              <i class="bi bi-eye"></i>
+            </button>
+          </div>
+        </div>
+        <button class="btn btn-primary w-100" onclick="handleResetPassword(this)">Set Password</button>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script>
+  const SESSION_KEY = 'churchos_token';
+
+  function togglePasswordVisibility(inputId, btn) {
+    const input = document.getElementById(inputId);
+    const icon = btn.querySelector('i');
+    const isHidden = input.type === 'password';
+    input.type = isHidden ? 'text' : 'password';
+    icon.classList.toggle('bi-eye', !isHidden);
+    icon.classList.toggle('bi-eye-slash', isHidden);
+  }
+
+  function toggleAuthForm(which) {
+    document.getElementById('loginForm').style.display = which === 'login' ? 'block' : 'none';
+    document.getElementById('registerForm').style.display = which === 'register' ? 'block' : 'none';
+    if (which === 'register') loadChurchesIntoSelect('registerChurch');
+  }
+
+  function loadChurchesIntoSelect(selectId) {
+    google.script.run
+      .withSuccessHandler(function (res) {
+        if (!res.success) return;
+        document.getElementById(selectId).innerHTML =
+          res.data.map(c => `<option value="${c.churchId}">${c.name}</option>`).join('');
+      })
+      .withFailureHandler(handleApiError)
+      .apiListChurchesPublic();
+  }
+
+  function handleLogin(btn) {
+    const email = document.getElementById('loginEmail').value.trim();
+    const password = document.getElementById('loginPassword').value;
+    const rememberMe = document.getElementById('rememberMe').checked;
+    const isMember = document.getElementById('loginModeMember').checked;
+
+    if (!email || !password) {
+      showLoginError('Please enter both email and password.');
+      return;
+    }
+
+    setButtonLoading(btn, true);
+
+    const successHandler = function (response) {
+      setButtonLoading(btn, false);
+      if (!response.success) { showLoginError(response.error); return; }
+      localStorage.setItem(SESSION_KEY, response.data.token);
+      window.currentUser = response.data.user;
+      enterApp();
+    };
+
+    const failureHandler = function (err) {
+      setButtonLoading(btn, false);
+      showLoginError(err.message || err);
+    };
+
+    if (isMember) {
+      const churchName = document.getElementById('loginChurch').value.trim();
+      const churchId = churchNameToId[churchName];
+      if (!churchId) { setButtonLoading(btn, false); showLoginError('Please select your parish from the list.'); return; }
+      google.script.run
+        .withSuccessHandler(successHandler)
+        .withFailureHandler(failureHandler)
+        .apiLoginMember(churchId, email, password, rememberMe);
+    } else {
+      google.script.run
+        .withSuccessHandler(successHandler)
+        .withFailureHandler(failureHandler)
+        .apiLogin(email, password, rememberMe);
+    }
+  }
+
+  function handleRegister(btn) {
+    const name = document.getElementById('registerName').value.trim();
+    const email = document.getElementById('registerEmail').value.trim();
+    const password = document.getElementById('registerPassword').value;
+    const churchId = document.getElementById('registerChurch').value;
+
+    const errEl = document.getElementById('registerError');
+    const okEl = document.getElementById('registerSuccess');
+    errEl.style.display = 'none';
+    okEl.style.display = 'none';
+
+    if (!name || !email || !password) {
+      errEl.textContent = 'Please fill in all fields.';
+      errEl.style.display = 'block';
+      return;
+    }
+    if (password.length < 6) {
+      errEl.textContent = 'Password must be at least 6 characters.';
+      errEl.style.display = 'block';
+      return;
+    }
+    if (!churchId) {
+      errEl.textContent = 'Please select a church.';
+      errEl.style.display = 'block';
+      return;
+    }
+
+    setButtonLoading(btn, true);
+
+    google.script.run
+      .withSuccessHandler(function (response) {
+        setButtonLoading(btn, false);
+        if (!response.success) {
+          errEl.textContent = response.error;
+          errEl.style.display = 'block';
+          return;
+        }
+        okEl.textContent = 'Account created! You can now log in.';
+        okEl.style.display = 'block';
+        document.getElementById('registerName').value = '';
+        document.getElementById('registerEmail').value = '';
+        document.getElementById('registerPassword').value = '';
+        setTimeout(() => toggleAuthForm('login'), 1500);
+      })
+      .withFailureHandler(function (err) {
+        setButtonLoading(btn, false);
+        errEl.textContent = err.message || err;
+        errEl.style.display = 'block';
+      })
+      .apiRegister(name, email, password, churchId);
+  }
+
+  function handleResetPassword(btn) {
+    const newPassword = document.getElementById('resetNewPassword').value;
+    const errEl = document.getElementById('resetError');
+    errEl.style.display = 'none';
+
+    if (!newPassword || newPassword.length < 6) {
+      errEl.textContent = 'Password must be at least 6 characters.';
+      errEl.style.display = 'block';
+      return;
+    }
+
+    setButtonLoading(btn, true);
+
+    google.script.run
+      .withSuccessHandler(function (response) {
+        setButtonLoading(btn, false);
+        if (!response.success) { errEl.textContent = response.error; errEl.style.display = 'block'; return; }
+        showToast('Password updated! Please log in.');
+        document.getElementById('resetForm').style.display = 'none';
+        document.getElementById('loginForm').style.display = 'block';
+      })
+      .withFailureHandler(function (err) {
+        setButtonLoading(btn, false);
+        errEl.textContent = err.message || err;
+        errEl.style.display = 'block';
+      })
+      .apiResetPassword(RESET_TOKEN, newPassword);
+  }
+
+  function showLoginError(msg) {
+    const el = document.getElementById('loginError');
+    el.textContent = msg;
+    el.style.display = 'block';
+  }
+
+  function showForgotPassword() {
+    const isMember = document.getElementById('loginModeMember').checked;
+    const email = prompt("Enter your account email to receive a reset link:");
+    if (!email) return;
+
+    if (isMember) {
+      const churchName = document.getElementById('loginChurch').value.trim();
+      const churchId = churchNameToId[churchName];
+      if (!churchId) { showToast('Select your parish first', 'danger'); return; }
+      google.script.run
+        .withSuccessHandler(() => showToast("If that email exists, a reset link has been sent."))
+        .withFailureHandler(handleApiError)
+        .apiRequestMemberPasswordReset(churchId, email);
+    } else {
+      google.script.run
+        .withSuccessHandler(() => showToast("If that email exists, a reset link has been sent."))
+        .withFailureHandler(handleApiError)
+        .apiRequestPasswordReset(email);
+    }
+  }
+
+  function checkExistingSession() {
+    if (RESET_TOKEN) {
+      document.getElementById('loadingScreen').style.display = 'none';
+      document.getElementById('loginScreen').style.display = 'flex';
+      document.getElementById('loginForm').style.display = 'none';
+      document.getElementById('resetForm').style.display = 'block';
+      return;
+    }
+
+    const token = localStorage.getItem(SESSION_KEY);
+    if (!token) { showLogin(); return; }
+
+    google.script.run
+      .withSuccessHandler(function (response) {
+        if (response.success) {
+          window.currentUser = response.data;
+          enterApp();
+        } else {
+          localStorage.removeItem(SESSION_KEY);
+          showLogin();
+        }
+      })
+      .withFailureHandler(() => showLogin())
+      .apiCheckSession(token);
+  }
+
+  function enterApp() {
+    document.getElementById('loadingScreen').style.setProperty('display', 'none', 'important');
+    document.getElementById('loginScreen').style.setProperty('display', 'none', 'important');
+    document.getElementById('currentChurchName').textContent = window.currentUser.churchName || '';
+    document.getElementById('currentUserName').textContent = window.currentUser.name + ' (' + window.currentUser.role + ')';
+    applySidebarVisibility();
+
+    // Check the server's cache version before loading anything cached —
+    // if an admin bumped it (Cache → Force Cache Refresh), this wipes any
+    // stale page templates/Bible data before initAppShell() rebuilds them.
+    google.script.run
+      .withSuccessHandler(function (res) {
+        if (res && res.success) applyCacheVersion(res.data);
+        initAppShell();
+      })
+      .withFailureHandler(function () { initAppShell(); }) // fail open — don't block login on this check
+      .apiGetCacheVersion(localStorage.getItem(SESSION_KEY));
+  }
+
+  function showLogin() {
+    document.getElementById('loadingScreen').style.setProperty('display', 'none', 'important');
+    document.getElementById('loginScreen').style.display = 'flex';
+  }
+
+  function applySidebarVisibility() {
+    const isMember = window.currentUser.role === 'MEMBER';
+    const isSuperAdmin = window.currentUser.role === 'SUPER_ADMIN';
+
+    document.querySelectorAll('.sidebar [data-member-hidden]').forEach(function (el) {
+      el.style.display = isMember ? 'none' : '';
+    });
+    document.querySelectorAll('.sidebar [data-super-admin-only]').forEach(function (el) {
+      el.style.display = isSuperAdmin ? '' : 'none';
+    });
+    document.querySelectorAll('.sidebar [data-super-admin-hidden]').forEach(function (el) {
+      el.style.display = isSuperAdmin ? 'none' : '';
+    });
+  }
+
+  function logout() {
+    const token = localStorage.getItem(SESSION_KEY);
+    google.script.run.apiLogout(token);
+    localStorage.removeItem(SESSION_KEY);
+    window.currentUser = null;
+    stopAttendancePolling();
+    const overlay = document.getElementById('attendancePopupOverlay');
+    if (overlay) overlay.style.display = 'none';
+    document.getElementById('appShell').style.display = 'none';
+    showLogin();
+  }
+
+  // ---------- Member login: denomination + parish typeable comboboxes ----------
+
+  let cachedPublicChurches = [];
+  let churchNameToId = {}; // maps the typed/selected parish name -> its churchId
+
+  function onLoginModeChange() {
+    const isMember = document.getElementById('loginModeMember').checked;
+    document.getElementById('loginChurchPicker').style.display = isMember ? 'block' : 'none';
+    if (isMember) loadChurchesForMemberLogin();
+  }
+
+  function loadChurchesForMemberLogin() {
+    google.script.run
+      .withSuccessHandler(function (res) {
+        if (!res.success) return;
+        cachedPublicChurches = res.data;
+
+        const denominations = [...new Set(cachedPublicChurches.map(c => c.denomination || 'Other'))].sort();
+        document.getElementById('loginDenominationList').innerHTML =
+          denominations.map(d => `<option value="${d.replace(/"/g, '&quot;')}"></option>`).join('');
+
+        // Reset both fields — nothing is selected until the person picks
+        document.getElementById('loginDenomination').value = '';
+        document.getElementById('loginChurch').value = '';
+        document.getElementById('loginChurchList').innerHTML = '';
+        churchNameToId = {};
+      })
+      .withFailureHandler(handleApiError)
+      .apiListChurchesPublic();
+  }
+
+  function onLoginDenominationChange() {
+    const denomination = document.getElementById('loginDenomination').value;
+    const branches = cachedPublicChurches.filter(c => (c.denomination || 'Other') === denomination);
+
+    churchNameToId = {};
+    branches.forEach(c => { churchNameToId[c.name] = c.churchId; });
+
+    document.getElementById('loginChurchList').innerHTML =
+      branches.map(c => `<option value="${c.name.replace(/"/g, '&quot;')}"></option>`).join('');
+    document.getElementById('loginChurch').value = '';
+  }
+</script>

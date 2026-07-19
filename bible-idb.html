@@ -1,0 +1,76 @@
+<script>
+  // ---------- IndexedDB storage for the full Bible prefetch ----------
+  // Unlike localStorage (~5MB per origin, shared with everything else),
+  // IndexedDB gives us gigabytes of headroom, so a full translation
+  // (a few MB) fits comfortably and survives refreshes reliably.
+  const BIBLE_IDB_NAME = 'churchos_bible';
+  const BIBLE_IDB_VERSION = 1;
+  const BIBLE_IDB_STORE = 'books';
+
+  let __bibleIdbPromise = null;
+
+  function idbSupported() {
+    return typeof indexedDB !== 'undefined';
+  }
+
+  function idbOpenBibleDB() {
+    if (!idbSupported()) return Promise.reject(new Error('IndexedDB not supported'));
+    if (__bibleIdbPromise) return __bibleIdbPromise;
+
+    __bibleIdbPromise = new Promise(function (resolve, reject) {
+      const req = indexedDB.open(BIBLE_IDB_NAME, BIBLE_IDB_VERSION);
+      req.onupgradeneeded = function (e) {
+        const db = e.target.result;
+        if (!db.objectStoreNames.contains(BIBLE_IDB_STORE)) {
+          db.createObjectStore(BIBLE_IDB_STORE);
+        }
+      };
+      req.onsuccess = function (e) { resolve(e.target.result); };
+      req.onerror = function (e) { reject(e.target.error); };
+    });
+
+    return __bibleIdbPromise;
+  }
+
+  function idbBookKey(translationCode, bookName) {
+    return translationCode + '_' + bookName;
+  }
+
+  // Returns the book's chapters object, or null if not cached / on any error.
+  // Never throws — callers can treat this like a cache miss.
+  function idbGetBook(translationCode, bookName) {
+    return idbOpenBibleDB().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(BIBLE_IDB_STORE, 'readonly');
+        const store = tx.objectStore(BIBLE_IDB_STORE);
+        const req = store.get(idbBookKey(translationCode, bookName));
+        req.onsuccess = function () { resolve(req.result || null); };
+        req.onerror = function () { reject(req.error); };
+      });
+    }).catch(function () { return null; });
+  }
+
+  // Best-effort save — resolves true/false, never throws, so a failed
+  // write for one book never blocks the prefetch of the next book.
+  function idbSetBook(translationCode, bookName, data) {
+    return idbOpenBibleDB().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(BIBLE_IDB_STORE, 'readwrite');
+        tx.objectStore(BIBLE_IDB_STORE).put(data, idbBookKey(translationCode, bookName));
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { reject(tx.error); };
+      });
+    }).catch(function () { return false; });
+  }
+
+  function idbClearBibleDB() {
+    return idbOpenBibleDB().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        const tx = db.transaction(BIBLE_IDB_STORE, 'readwrite');
+        tx.objectStore(BIBLE_IDB_STORE).clear();
+        tx.oncomplete = function () { resolve(true); };
+        tx.onerror = function () { reject(tx.error); };
+      });
+    }).catch(function () { return false; });
+  }
+</script>

@@ -1,0 +1,656 @@
+<div class="container-fluid">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <h2 id="membersHeading">Members</h2>
+    <button class="btn btn-primary" id="addMemberBtn" onclick="openMemberForm()" style="display:none;">
+      <i class="bi bi-person-plus me-1"></i> Add Member
+    </button>
+  </div>
+
+  <div id="membersChurchSelectorWrap" class="mb-3" style="display:none;">
+    <label class="form-label small">Viewing Church</label>
+    <select id="membersChurchSelector" class="form-select" style="max-width:320px;" onchange="onMembersChurchChange()"></select>
+  </div>
+
+  <div id="membersGate" class="alert alert-warning" style="display:none;"></div>
+
+  <!-- Staff table: shown to every staff role (view-only unless you can assign roles) -->
+  <div class="card mb-3" id="staffCard" style="display:none;">
+    <div class="card-header d-flex justify-content-between align-items-center">
+      <strong>Staff</strong>
+      <button class="btn btn-sm btn-primary" id="assignRoleBtn" onclick="openAssignRoleForm()" style="display:none;">
+        <i class="bi bi-person-badge me-1"></i> Assign Role
+      </button>
+    </div>
+    <div class="card-body">
+      <table class="table table-hover">
+        <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Status</th><th></th></tr></thead>
+        <tbody id="staffTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Ordinary members table -->
+  <div class="card" id="membersCard" style="display:none;">
+    <div class="card-header"><strong id="membersCardTitle">Members</strong></div>
+    <div class="card-body">
+      <div class="row g-2 mb-3">
+        <div class="col-md-8">
+          <input type="text" id="memberSearch" class="form-control" placeholder="Search members..." oninput="renderMembers()">
+        </div>
+        <div class="col-md-4">
+          <select id="memberCategoryFilter" class="form-select" onchange="renderMembers()">
+            <option value="">All Categories</option>
+            <option value="Men">Men</option>
+            <option value="Women">Women</option>
+            <option value="Youth">Youth</option>
+            <option value="Children">Children</option>
+            <option value="Adults">Adults</option>
+            <option value="__none__">Uncategorized</option>
+          </select>
+        </div>
+      </div>
+      <table class="table table-hover">
+        <thead>
+          <tr><th>Name</th><th>Email</th><th>Phone</th><th>Category</th><th>Department</th><th>Added</th><th></th></tr>
+        </thead>
+        <tbody id="membersTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="memberModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="memberModalTitle">Add Member</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="memberFormId">
+        <div class="mb-2">
+          <label class="form-label small">Full Name</label>
+          <input type="text" id="memberFormName" class="form-control">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Email</label>
+          <input type="email" id="memberFormEmail" class="form-control">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Phone</label>
+          <input type="text" id="memberFormPhone" class="form-control">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Date of Birth</label>
+          <input type="date" id="memberFormDob" class="form-control">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Category</label>
+          <select id="memberFormCategory" class="form-select">
+            <option value="">Uncategorized</option>
+            <option value="Men">Men</option>
+            <option value="Women">Women</option>
+            <option value="Youth">Youth</option>
+            <option value="Children">Children</option>
+            <option value="Adults">Adults</option>
+          </select>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Department</label>
+          <input type="text" id="memberFormDept" class="form-control">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-primary" onclick="saveMember(this)">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="assignRoleModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Assign Role</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="assignRoleMemberId">
+        <div class="mb-2" id="assignRoleMemberPickerWrap">
+          <label class="form-label small">Member</label>
+          <select id="assignRoleMemberPicker" class="form-select"></select>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Role</label>
+          <select id="assignRoleSelect" class="form-select">
+            <option value="PASTOR">Pastor</option>
+            <option value="PASTOR_II">Pastor II</option>
+            <option value="SECRETARY">Secretary</option>
+            <option value="TREASURER">Treasurer</option>
+            <option value="DEPARTMENT_LEADER">Department Leader</option>
+          </select>
+        </div>
+        <p class="small text-muted mb-0">They'll get an email to set their own password and log in with this role.</p>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-primary" onclick="submitAssignRole(this)">Assign</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- change an existing staff member's role -->
+<div class="modal fade" id="changeRoleModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Change Role</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="changeRoleUserId">
+        <p class="small text-muted mb-2">Changing role for <strong id="changeRoleName"></strong></p>
+        <div class="mb-2">
+          <label class="form-label small">New Role</label>
+          <select id="changeRoleSelect" class="form-select">
+            <option value="PASTOR">Pastor</option>
+            <option value="PASTOR_II">Pastor II</option>
+            <option value="SECRETARY">Secretary</option>
+            <option value="TREASURER">Treasurer</option>
+            <option value="DEPARTMENT_LEADER">Department Leader</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-primary" onclick="submitChangeRole(this)">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const pageAtLoad = 'members';
+
+    // Cached across tab switches. For Super Admin this also remembers which
+    // church they were last viewing.
+    const S = window.__membersState = window.__membersState || {
+      loaded: false,
+      membersData: [],
+      staffData: [],
+      selectedChurchId: null,
+      superAdminChurches: []
+    };
+
+    let membersData = [];
+    let staffData = [];
+    let memberModalInstance = null;
+    let assignRoleModalInstance = null;
+    let changeRoleModalInstance = null;
+    let canAssignRoles = false;
+    let canEditMembers = false;
+    let isSuperAdminView = false;
+
+    function isSuperAdmin() { return window.currentUser.role === 'SUPER_ADMIN'; }
+    function targetChurchId() { return isSuperAdmin() ? S.selectedChurchId : undefined; }
+
+    function init_members() {
+      memberModalInstance = new bootstrap.Modal(document.getElementById('memberModal'));
+      assignRoleModalInstance = new bootstrap.Modal(document.getElementById('assignRoleModal'));
+      changeRoleModalInstance = new bootstrap.Modal(document.getElementById('changeRoleModal'));
+
+      const isSA = isSuperAdmin();
+      isSuperAdminView = isSA;
+      canAssignRoles = (window.currentUser.role === 'PASTOR' || isSA);
+      canEditMembers = (window.currentUser.role === 'PASTOR' || window.currentUser.role === 'SECRETARY' || isSA);
+
+      document.getElementById('membersHeading').textContent = 'Members';
+      document.getElementById('addMemberBtn').style.display = canEditMembers ? '' : 'none';
+      document.getElementById('assignRoleBtn').style.display = canAssignRoles ? '' : 'none';
+
+      document.getElementById('staffCard').style.display = 'block';
+      document.getElementById('membersCard').style.display = 'block';
+      document.getElementById('membersCardTitle').textContent = 'Members';
+
+      if (isSA) {
+        document.getElementById('membersChurchSelectorWrap').style.display = 'block';
+        if (S.superAdminChurches.length) {
+          populateChurchSelector();
+          if (S.loaded) {
+            staffData = S.staffData;
+            membersData = S.membersData;
+            renderStaff();
+            renderMembers();
+            return;
+          }
+          loadStaff();
+          loadMembers();
+        } else {
+          loadSuperAdminChurches();
+        }
+        return;
+      }
+
+      if (S.loaded) {
+        staffData = S.staffData;
+        membersData = S.membersData;
+        renderStaff();
+        renderMembers();
+        return;
+      }
+
+      loadStaffView();
+      loadMembers();
+    }
+
+    // ---------- Super Admin church selector ----------
+
+    function loadSuperAdminChurches() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.superAdminChurches = res.data.filter(c => c.Status !== 'DELETED');
+          if (!S.selectedChurchId && S.superAdminChurches.length) S.selectedChurchId = S.superAdminChurches[0].ChurchID;
+          populateChurchSelector();
+          loadStaff();
+          loadMembers();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetChurches(localStorage.getItem(SESSION_KEY));
+    }
+
+    function populateChurchSelector() {
+      const sel = document.getElementById('membersChurchSelector');
+      sel.innerHTML = S.superAdminChurches.map(c => `<option value="${c.ChurchID}">${c.Name}</option>`).join('');
+      sel.value = S.selectedChurchId || '';
+    }
+
+    function onMembersChurchChange() {
+      S.selectedChurchId = document.getElementById('membersChurchSelector').value;
+      S.loaded = false;
+      loadStaff();
+      loadMembers();
+    }
+
+    // ---------- Staff table ----------
+
+    function loadStaff() {
+      if (!isSuperAdminView) { loadStaffView(); return; }
+      if (!targetChurchId()) return;
+
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (currentPage !== pageAtLoad) return;
+          if (!response.success) {
+            document.getElementById('membersGate').textContent = response.error;
+            document.getElementById('membersGate').style.display = 'block';
+            document.getElementById('staffCard').style.display = 'none';
+            return;
+          }
+          staffData = response.data.filter(s => s.role !== 'SUPER_ADMIN');
+          S.staffData = staffData;
+          S.loaded = true;
+          renderStaff();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetChurchStaff(targetChurchId(), localStorage.getItem(SESSION_KEY));
+    }
+
+    function loadStaffView() {
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (currentPage !== pageAtLoad) return;
+          if (!response.success) {
+            document.getElementById('membersGate').textContent = response.error;
+            document.getElementById('membersGate').style.display = 'block';
+            document.getElementById('staffCard').style.display = 'none';
+            return;
+          }
+          staffData = response.data;
+          S.staffData = staffData;
+          renderStaff();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetChurchStaffView(localStorage.getItem(SESSION_KEY));
+    }
+
+    function renderStaff() {
+      const tbody = document.getElementById('staffTableBody');
+      tbody.innerHTML = staffData.map(s => `
+        <tr>
+          <td>${s.name}</td>
+          <td>${s.email}</td>
+          <td><span class="badge bg-secondary">${s.role.replace('_', ' ')}</span></td>
+          <td>${s.status}</td>
+          <td>${canAssignRoles ? `<button class="btn btn-sm btn-outline-primary" onclick="openChangeRoleModal('${s.userId}', '${s.role}', '${s.name.replace(/'/g, "\\'")}')">Change Role</button>` : ''}</td>
+        </tr>`).join('') || '<tr><td colspan="5" class="text-muted">No staff assigned yet.</td></tr>';
+    }
+
+    function openChangeRoleModal(userId, currentRole, name) {
+      if (!canAssignRoles) return;
+      document.getElementById('changeRoleUserId').value = userId;
+      document.getElementById('changeRoleName').textContent = name;
+      document.getElementById('changeRoleSelect').value = currentRole;
+      changeRoleModalInstance.show();
+    }
+
+    function submitChangeRole() {
+      const userId = document.getElementById('changeRoleUserId').value;
+      const newRole = document.getElementById('changeRoleSelect').value;
+      if (!userId) return;
+
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          showToast('Role updated');
+          changeRoleModalInstance.hide();
+          S.loaded = false;
+          loadStaff();
+        })
+        .withFailureHandler(handleApiError)
+        .apiUpdateStaffRole(userId, newRole, localStorage.getItem(SESSION_KEY));
+    }
+
+    function openAssignRoleForm(memberId) {
+      if (!canAssignRoles) return;
+
+      document.getElementById('assignRoleMemberId').value = memberId || '';
+      document.getElementById('assignRoleSelect').value = 'PASTOR';
+      const pickerWrap = document.getElementById('assignRoleMemberPickerWrap');
+
+      if (memberId) {
+        pickerWrap.style.display = 'none';
+        assignRoleModalInstance.show();
+        return;
+      }
+
+      pickerWrap.style.display = '';
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          const select = document.getElementById('assignRoleMemberPicker');
+          select.innerHTML = response.data.map(m => `<option value="${m.MemberID}">${m.Name} (${m.Email})</option>`).join('')
+            || '<option value="">No eligible members (need an email on file)</option>';
+          assignRoleModalInstance.show();
+        })
+        .withFailureHandler(handleApiError)
+        .apiGetPromotableMembers(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function submitAssignRole() {
+      const explicitId = document.getElementById('assignRoleMemberId').value;
+      const memberId = explicitId || document.getElementById('assignRoleMemberPicker').value;
+      const role = document.getElementById('assignRoleSelect').value;
+
+      if (!memberId) { showToast('Select a member first', 'danger'); return; }
+
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          showToast("Role assigned — they'll get an email to set their password");
+          assignRoleModalInstance.hide();
+          S.loaded = false;
+          loadStaff();
+          loadMembers();
+        })
+        .withFailureHandler(handleApiError)
+        .apiAssignRole(memberId, role, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    // ---------- Members table ----------
+
+    function loadMembers() {
+      if (isSuperAdminView && !targetChurchId()) return;
+
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (currentPage !== pageAtLoad) return;
+          if (!response.success) {
+            document.getElementById('membersGate').textContent = response.error;
+            document.getElementById('membersGate').style.display = 'block';
+            document.getElementById('membersCard').style.display = 'none';
+            return;
+          }
+          membersData = response.data;
+          S.membersData = membersData;
+          S.loaded = true;
+          document.getElementById('membersGate').style.display = 'none';
+          document.getElementById('membersCard').style.display = 'block';
+          renderMembers();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetMembers(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function renderMembers() {
+      const query = document.getElementById('memberSearch').value.toLowerCase();
+      const categoryFilter = document.getElementById('memberCategoryFilter').value;
+      const tbody = document.getElementById('membersTableBody');
+      tbody.innerHTML = '';
+
+      membersData
+        .filter(m => m.Name.toLowerCase().includes(query) || (m.Email || '').toLowerCase().includes(query))
+        .filter(m => {
+          if (!categoryFilter) return true;
+          if (categoryFilter === '__none__') return !m.Category;
+          return m.Category === categoryFilter;
+        })
+        .forEach(m => {
+          const addedLabel = m.Source === 'SELF_REGISTERED'
+            ? '<span class="badge bg-info">Self-registered</span>'
+            : (m.AddedByUserID === window.currentUser.userId ? '<span class="badge bg-light text-dark">Added by you</span>' : (m.AddedByName || '-'));
+
+          const categoryLabel = m.Category
+            ? `<span class="badge bg-secondary">${m.Category}</span>`
+            : '<span class="text-muted small">Uncategorized</span>';
+
+          const actions = canEditMembers ? `
+            <button class="btn btn-sm btn-outline-secondary" onclick="openMemberForm('${m.MemberID}')"><i class="bi bi-pencil"></i></button>
+            <button class="btn btn-sm btn-outline-danger" onclick="confirmDeleteMember('${m.MemberID}', this)"><i class="bi bi-trash"></i></button>
+            ${m.Email && canAssignRoles ? `<button class="btn btn-sm btn-outline-primary" onclick="openAssignRoleForm('${m.MemberID}')"><i class="bi bi-person-badge"></i></button>` : ''}
+          ` : '';
+
+          const row = document.createElement('tr');
+          row.innerHTML = `
+            <td>${m.Name}</td>
+            <td>${m.Email || '-'}</td>
+            <td>${m.Phone || '-'}</td>
+            <td>${categoryLabel}</td>
+            <td>${m.Department || '-'}</td>
+            <td>${addedLabel}</td>
+            <td>${actions}</td>
+          `;
+          tbody.appendChild(row);
+        });
+    }
+
+    function openMemberForm(memberId) {
+      if (!canEditMembers) return;
+
+      document.getElementById('memberFormId').value = '';
+      document.getElementById('memberFormName').value = '';
+      document.getElementById('memberFormEmail').value = '';
+      document.getElementById('memberFormPhone').value = '';
+      document.getElementById('memberFormDob').value = '';
+      document.getElementById('memberFormCategory').value = '';
+      document.getElementById('memberFormDept').value = '';
+      document.getElementById('memberModalTitle').textContent = 'Add Member';
+
+      if (memberId) {
+        const m = membersData.find(x => x.MemberID === memberId);
+        if (m) {
+          document.getElementById('memberFormId').value = m.MemberID;
+          document.getElementById('memberFormName').value = m.Name;
+          document.getElementById('memberFormEmail').value = m.Email;
+          document.getElementById('memberFormPhone').value = m.Phone;
+          document.getElementById('memberFormDob').value = m.DateOfBirth;
+          document.getElementById('memberFormCategory').value = m.Category || '';
+          document.getElementById('memberFormDept').value = m.Department;
+          document.getElementById('memberModalTitle').textContent = 'Edit Member';
+        }
+      }
+      memberModalInstance.show();
+    }
+
+    function saveMember() {
+      const memberId = document.getElementById('memberFormId').value;
+      const data = {
+        Name: document.getElementById('memberFormName').value.trim(),
+        Email: document.getElementById('memberFormEmail').value.trim(),
+        Phone: document.getElementById('memberFormPhone').value.trim(),
+        DateOfBirth: document.getElementById('memberFormDob').value,
+        Category: document.getElementById('memberFormCategory').value,
+        Department: document.getElementById('memberFormDept').value.trim()
+      };
+
+      if (!data.Name) { showToast('Name is required', 'danger'); return; }
+
+      const token = localStorage.getItem(SESSION_KEY);
+      if (memberId) {
+        google.script.run
+          .withSuccessHandler(function (response) {
+            if (!response.success) { showToast(response.error, 'danger'); return; }
+            showToast('Member updated');
+            memberModalInstance.hide();
+            loadMembers();
+          })
+          .withFailureHandler(handleApiError)
+          .apiUpdateMember(memberId, data, token, targetChurchId());
+      } else {
+        google.script.run
+          .withSuccessHandler(function (response) {
+            if (!response.success) { showToast(response.error, 'danger'); return; }
+            showToast('Member added');
+            memberModalInstance.hide();
+            loadMembers();
+          })
+          .withFailureHandler(handleApiError)
+          .apiAddMember(data, token, targetChurchId());
+      }
+    }
+
+    function confirmDeleteMember(memberId) {
+      if (!canEditMembers) return;
+      if (!confirm('Remove this member?')) return;
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          showToast('Member removed');
+          loadMembers();
+        })
+        .withFailureHandler(handleApiError)
+        .apiDeleteMember(memberId, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function submitChangeRole(btn) {
+      const userId = document.getElementById('changeRoleUserId').value;
+      const newRole = document.getElementById('changeRoleSelect').value;
+      if (!userId) return;
+
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (response) {
+          setButtonLoading(btn, false);
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          showToast('Role updated');
+          changeRoleModalInstance.hide();
+          S.loaded = false;
+          loadStaff();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiUpdateStaffRole(userId, newRole, localStorage.getItem(SESSION_KEY));
+    }
+
+    function submitAssignRole(btn) {
+      const explicitId = document.getElementById('assignRoleMemberId').value;
+      const memberId = explicitId || document.getElementById('assignRoleMemberPicker').value;
+      const role = document.getElementById('assignRoleSelect').value;
+
+      if (!memberId) { showToast('Select a member first', 'danger'); return; }
+
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (response) {
+          setButtonLoading(btn, false);
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          showToast("Role assigned — they'll get an email to set their password");
+          assignRoleModalInstance.hide();
+          S.loaded = false;
+          loadStaff();
+          loadMembers();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiAssignRole(memberId, role, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function saveMember(btn) {
+      const memberId = document.getElementById('memberFormId').value;
+      const data = {
+        Name: document.getElementById('memberFormName').value.trim(),
+        Email: document.getElementById('memberFormEmail').value.trim(),
+        Phone: document.getElementById('memberFormPhone').value.trim(),
+        DateOfBirth: document.getElementById('memberFormDob').value,
+        Category: document.getElementById('memberFormCategory').value,
+        Department: document.getElementById('memberFormDept').value.trim()
+      };
+
+      if (!data.Name) { showToast('Name is required', 'danger'); return; }
+
+      setButtonLoading(btn, true);
+      const token = localStorage.getItem(SESSION_KEY);
+      if (memberId) {
+        google.script.run
+          .withSuccessHandler(function (response) {
+            setButtonLoading(btn, false);
+            if (!response.success) { showToast(response.error, 'danger'); return; }
+            showToast('Member updated');
+            memberModalInstance.hide();
+            loadMembers();
+          })
+          .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+          .apiUpdateMember(memberId, data, token, targetChurchId());
+      } else {
+        google.script.run
+          .withSuccessHandler(function (response) {
+            setButtonLoading(btn, false);
+            if (!response.success) { showToast(response.error, 'danger'); return; }
+            showToast('Member added');
+            memberModalInstance.hide();
+            loadMembers();
+          })
+          .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+          .apiAddMember(data, token, targetChurchId());
+      }
+    }
+
+    function confirmDeleteMember(memberId, btn) {
+      if (!canEditMembers) return;
+      if (!confirm('Remove this member?')) return;
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (response) {
+          setButtonLoading(btn, false);
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          showToast('Member removed');
+          loadMembers();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiDeleteMember(memberId, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    window.init_members = init_members;
+    window.onMembersChurchChange = onMembersChurchChange;
+    window.openAssignRoleForm = openAssignRoleForm;
+    window.submitAssignRole = submitAssignRole;
+    window.openChangeRoleModal = openChangeRoleModal;
+    window.submitChangeRole = submitChangeRole;
+    window.openMemberForm = openMemberForm;
+    window.saveMember = saveMember;
+    window.confirmDeleteMember = confirmDeleteMember;
+    window.renderMembers = renderMembers;
+  })();
+</script>

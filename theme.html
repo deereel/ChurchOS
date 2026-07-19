@@ -1,0 +1,20 @@
+<style>
+  :root {
+    --bg-color: #f8f9fa;
+    --text-color: #212529;
+  }
+  [data-theme="dark"] {
+    --bg-color: #1a1d21;
+    --text-color: #e9ecef;
+  }
+  body { background: var(--bg-color); color: var(--text-color); }
+</style>
+<script>
+  function toggleTheme() {
+    const current = document.documentElement.getAttribute('data-theme');
+    const next = current === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    localStorageFallback.theme = next; // real persistence added with Auth/session module
+  }
+  const localStorageFallback = {}; // Apps Script webapps can't use localStorage across reloads reliably; revisit with Auth
+</script>

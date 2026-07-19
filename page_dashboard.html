@@ -1,0 +1,171 @@
+<div class="container-fluid">
+  <h2 class="mb-4">Dashboard</h2>
+
+  <div id="staffDashboard" class="row">
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">Members</div>
+        <h3 id="stat-members">0</h3>
+      </div></div>
+    </div>
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">Attendance Today</div>
+        <h3 id="stat-attendance">0</h3>
+      </div></div>
+    </div>
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">New Members This Month</div>
+        <h3 id="stat-visitors">0</h3>
+      </div></div>
+    </div>
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">Upcoming Events</div>
+        <h3 id="stat-events">0</h3>
+      </div></div>
+    </div>
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">Giving This Month</div>
+        <h3 id="stat-giving-month">₦0</h3>
+      </div></div>
+    </div>
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">Giving This Year</div>
+        <h3 id="stat-giving-year">₦0</h3>
+      </div></div>
+    </div>
+  </div>
+
+  <div id="superAdminDashboard" class="row" style="display:none;">
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">Active Churches</div>
+        <h3 id="stat-total-churches">0</h3>
+      </div></div>
+    </div>
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">Suspended Churches</div>
+        <h3 id="stat-suspended-churches">0</h3>
+      </div></div>
+    </div>
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">Total Members (all churches)</div>
+        <h3 id="stat-total-members-sa">0</h3>
+      </div></div>
+    </div>
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">Total Staff (all churches)</div>
+        <h3 id="stat-total-staff-sa">0</h3>
+      </div></div>
+    </div>
+  </div>
+
+  <div id="memberDashboard" class="row" style="display:none;">
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">My Attendance This Month</div>
+        <h3 id="stat-my-attendance">0</h3>
+      </div></div>
+    </div>
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">My Giving This Year</div>
+        <h3 id="stat-my-giving">₦0</h3>
+      </div></div>
+    </div>
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">Upcoming Events</div>
+        <h3 id="stat-my-events">0</h3>
+      </div></div>
+    </div>
+    <div class="col-lg-3 mb-3">
+      <div class="card"><div class="card-body">
+        <div class="text-muted small">Profile Status</div>
+        <h3 id="stat-profile-status">—</h3>
+      </div></div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const pageAtLoad = 'dashboard';
+
+    function hideAllDashboards() {
+      const staffEl = document.getElementById('staffDashboard');
+      const memberEl = document.getElementById('memberDashboard');
+      const superAdminEl = document.getElementById('superAdminDashboard');
+      if (staffEl) staffEl.style.display = 'none';
+      if (memberEl) memberEl.style.display = 'none';
+      if (superAdminEl) superAdminEl.style.display = 'none';
+    }
+
+    function init_dashboard() {
+      // Hide every section immediately, synchronously, before the network
+      // call even starts. This is what actually prevents "all sections
+      // visible at once" -- that state happens whenever something (a slow
+      // response, a failed call, or a stale cached copy of this page)
+      // means the section-picking code below never runs in time. Nothing
+      // is shown until we know which one is correct.
+      hideAllDashboards();
+
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (currentPage !== pageAtLoad) return;
+          if (!response || !response.success) {
+            handleApiError(response ? response.error : 'No response');
+            return; // leave everything hidden rather than showing a stale mix
+          }
+
+          const s = response.data;
+          const staffEl = document.getElementById('staffDashboard');
+          const memberEl = document.getElementById('memberDashboard');
+          const superAdminEl = document.getElementById('superAdminDashboard');
+          if (!staffEl || !memberEl || !superAdminEl) return; // page no longer in DOM, safety net
+
+          if (window.currentUser.role === 'MEMBER') {
+            staffEl.style.display = 'none';
+            superAdminEl.style.display = 'none';
+            memberEl.style.display = 'flex';
+            document.getElementById('stat-my-events').textContent = s.upcomingEvents;
+            document.getElementById('stat-profile-status').textContent = s.profileComplete ? 'Complete' : 'Incomplete';
+            document.getElementById('stat-my-attendance').textContent = s.myAttendanceThisMonth;
+            document.getElementById('stat-my-giving').textContent = '₦' + Number(s.myGivingThisYear || 0).toLocaleString();
+          } else if (s.isSuperAdminDashboard) {
+            staffEl.style.display = 'none';
+            memberEl.style.display = 'none';
+            superAdminEl.style.display = 'flex';
+            document.getElementById('stat-total-churches').textContent = s.totalChurches;
+            document.getElementById('stat-suspended-churches').textContent = s.suspendedChurches;
+            document.getElementById('stat-total-members-sa').textContent = s.totalMembers;
+            document.getElementById('stat-total-staff-sa').textContent = s.totalStaff;
+          } else {
+            superAdminEl.style.display = 'none';
+            memberEl.style.display = 'none';
+            staffEl.style.display = 'flex';
+            document.getElementById('stat-members').textContent = s.members;
+            document.getElementById('stat-attendance').textContent = s.attendanceToday;
+            document.getElementById('stat-visitors').textContent = s.visitorsThisMonth;
+            document.getElementById('stat-events').textContent = s.upcomingEvents;
+            document.getElementById('stat-giving-month').textContent = '₦' + Number(s.givingThisMonth || 0).toLocaleString();
+            document.getElementById('stat-giving-year').textContent = '₦' + Number(s.givingThisYear || 0).toLocaleString();
+          }
+        })
+        .withFailureHandler(function (err) {
+          if (currentPage !== pageAtLoad) return;
+          handleApiError(err);
+        })
+        .getDashboardStats(localStorage.getItem(SESSION_KEY));
+    }
+
+    window.init_dashboard = init_dashboard;
+  })();
+</script>

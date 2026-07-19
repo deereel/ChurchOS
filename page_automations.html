@@ -1,0 +1,255 @@
+<div class="container-fluid">
+  <h2 class="mb-4">Automation</h2>
+
+  <div id="automationChurchSelectorWrap" class="mb-3" style="display:none;">
+    <label class="form-label small">Viewing Church</label>
+    <select id="automationChurchSelector" class="form-select" style="max-width:320px;" onchange="onAutomationChurchChange()"></select>
+  </div>
+
+  <div id="automationViewOnlyNote" class="alert alert-info" style="display:none;">
+    You have view-only access to Automation settings. Only a Pastor or Secretary can change these settings.
+  </div>
+
+  <div class="row">
+    <div class="col-lg-5 mb-3">
+      <div class="card mb-3">
+        <div class="card-body">
+          <h5 class="card-title mb-3">Automation Settings</h5>
+
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="settingBirthday">
+            <label class="form-check-label" for="settingBirthday">Birthday emails</label>
+          </div>
+
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" id="settingMissedAttendance">
+            <label class="form-check-label" for="settingMissedAttendance">Missed attendance alerts</label>
+          </div>
+          <div class="mb-3 ps-4">
+            <label class="form-label small text-muted">Flag after missing this many consecutive services</label>
+            <input type="number" id="settingMissedThreshold" class="form-control form-control-sm" min="1" style="max-width:100px;">
+          </div>
+
+          <div class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" id="settingVisitorFollowup">
+            <label class="form-check-label" for="settingVisitorFollowup">Visitor follow-up</label>
+          </div>
+          <div class="mb-3 ps-4">
+            <label class="form-label small text-muted">Flag if no attendance within this many days of joining</label>
+            <input type="number" id="settingVisitorDays" class="form-control form-control-sm" min="1" style="max-width:100px;">
+          </div>
+
+          <div class="form-check form-switch mb-3">
+            <input class="form-check-input" type="checkbox" id="settingMonthlyReports">
+            <label class="form-check-label" for="settingMonthlyReports">Monthly reports (1st of every month)</label>
+          </div>
+
+          <button class="btn btn-primary" id="saveSettingsBtn" onclick="saveAutomationSettings(this)">Save Settings</button>
+        </div>
+      </div>
+
+      <div class="card" id="runNowCard" style="display:none;">
+        <div class="card-body">
+          <h5 class="card-title mb-2">Run Now</h5>
+          <p class="small text-muted">Manually trigger all automations for this church — useful for testing before the daily schedule kicks in.</p>
+          <button class="btn btn-outline-primary" id="runNowBtn" onclick="runAutomationsNow(this)">Run Automations Now</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-7 mb-3">
+      <div class="card">
+        <div class="card-body">
+          <h5 class="card-title mb-3">Automation Log</h5>
+          <table class="table table-sm">
+            <thead><tr><th>Date</th><th>Type</th><th>Target</th><th>Message</th></tr></thead>
+            <tbody id="automationLogBody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const pageAtLoad = 'automation';
+    const TYPE_BADGES = {
+      BIRTHDAY: 'success',
+      MISSED_ATTENDANCE: 'warning',
+      VISITOR_FOLLOWUP: 'info',
+      MONTHLY_REPORT: 'secondary'
+    };
+
+    const S = window.__automationState = window.__automationState || {
+      loaded: false,
+      settings: null,
+      log: [],
+      selectedChurchId: null,
+      superAdminChurches: []
+    };
+
+    let canManageSettings = false;
+    let canRunAutomation = false;
+
+    function isSuperAdmin() { return window.currentUser.role === 'SUPER_ADMIN'; }
+    function targetChurchId() { return isSuperAdmin() ? S.selectedChurchId : undefined; }
+
+    function init_automation() {
+      // MANAGE_AUTOMATION: Pastor (I), Secretary, Super Admin.
+      // RUN_AUTOMATION: same three roles.
+      canManageSettings = (window.currentUser.role === 'PASTOR' || window.currentUser.role === 'SECRETARY' || window.currentUser.role === 'SUPER_ADMIN');
+      canRunAutomation = (window.currentUser.role === 'PASTOR' || window.currentUser.role === 'SECRETARY' || window.currentUser.role === 'SUPER_ADMIN');
+
+      document.getElementById('automationViewOnlyNote').style.display = canManageSettings ? 'none' : 'block';
+      document.getElementById('saveSettingsBtn').style.display = canManageSettings ? '' : 'none';
+      document.getElementById('runNowCard').style.display = canRunAutomation ? 'block' : 'none';
+      ['settingBirthday','settingMissedAttendance','settingMissedThreshold','settingVisitorFollowup','settingVisitorDays','settingMonthlyReports']
+        .forEach(function (id) { document.getElementById(id).disabled = !canManageSettings; });
+
+      if (isSuperAdmin()) {
+        document.getElementById('automationChurchSelectorWrap').style.display = 'block';
+        if (S.superAdminChurches.length) {
+          populateChurchSelector();
+          if (S.loaded) { renderAll(); return; }
+          loadAll();
+        } else {
+          loadSuperAdminChurches();
+        }
+        return;
+      }
+
+      if (S.loaded) { renderAll(); return; }
+      loadAll();
+    }
+
+    function renderAll() {
+      renderSettings();
+      renderLog();
+    }
+
+    function loadSuperAdminChurches() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.superAdminChurches = res.data.filter(c => c.Status !== 'DELETED');
+          if (!S.selectedChurchId && S.superAdminChurches.length) S.selectedChurchId = S.superAdminChurches[0].ChurchID;
+          populateChurchSelector();
+          loadAll();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetChurches(localStorage.getItem(SESSION_KEY));
+    }
+
+    function populateChurchSelector() {
+      const sel = document.getElementById('automationChurchSelector');
+      sel.innerHTML = S.superAdminChurches.map(c => `<option value="${c.ChurchID}">${c.Name}</option>`).join('');
+      sel.value = S.selectedChurchId || '';
+    }
+
+    function onAutomationChurchChange() {
+      S.selectedChurchId = document.getElementById('automationChurchSelector').value;
+      S.loaded = false;
+      loadAll();
+    }
+
+    function loadAll() {
+      loadSettings();
+      loadLog();
+    }
+
+    function loadSettings() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.settings = res.data;
+          S.loaded = true;
+          renderSettings();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetAutomationSettings(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function renderSettings() {
+      if (!S.settings) return;
+      const s = S.settings;
+      document.getElementById('settingBirthday').checked = s.BIRTHDAY_EMAILS_ENABLED === 'true';
+      document.getElementById('settingMissedAttendance').checked = s.MISSED_ATTENDANCE_ENABLED === 'true';
+      document.getElementById('settingMissedThreshold').value = s.MISSED_ATTENDANCE_THRESHOLD;
+      document.getElementById('settingVisitorFollowup').checked = s.VISITOR_FOLLOWUP_ENABLED === 'true';
+      document.getElementById('settingVisitorDays').value = s.VISITOR_FOLLOWUP_DAYS;
+      document.getElementById('settingMonthlyReports').checked = s.MONTHLY_REPORTS_ENABLED === 'true';
+    }
+
+    function saveAutomationSettings(btn) {
+      if (!canManageSettings) return;
+      const updates = {
+        BIRTHDAY_EMAILS_ENABLED: document.getElementById('settingBirthday').checked ? 'true' : 'false',
+        MISSED_ATTENDANCE_ENABLED: document.getElementById('settingMissedAttendance').checked ? 'true' : 'false',
+        MISSED_ATTENDANCE_THRESHOLD: document.getElementById('settingMissedThreshold').value || '2',
+        VISITOR_FOLLOWUP_ENABLED: document.getElementById('settingVisitorFollowup').checked ? 'true' : 'false',
+        VISITOR_FOLLOWUP_DAYS: document.getElementById('settingVisitorDays').value || '7',
+        MONTHLY_REPORTS_ENABLED: document.getElementById('settingMonthlyReports').checked ? 'true' : 'false'
+      };
+
+      setButtonLoading(btn, true);
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Automation settings saved');
+          S.settings = updates;
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiUpdateAutomationSettings(updates, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function runAutomationsNow(btn) {
+      if (!canRunAutomation) return;
+      setButtonLoading(btn, true);
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Automations run successfully');
+          loadLog();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiRunAutomationsNow(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function loadLog() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.log = res.data;
+          renderLog();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetAutomationLog(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function renderLog() {
+      const tbody = document.getElementById('automationLogBody');
+      tbody.innerHTML = S.log.map(function (l) {
+        return `
+          <tr>
+            <td>${new Date(l.CreatedAt).toLocaleString()}</td>
+            <td><span class="badge bg-${TYPE_BADGES[l.Type] || 'secondary'}">${l.Type.replace('_', ' ')}</span></td>
+            <td>${l.TargetName || '-'}</td>
+            <td>${l.Message}</td>
+          </tr>`;
+      }).join('') || '<tr><td colspan="4" class="text-muted">No automation activity yet.</td></tr>';
+    }
+
+    window.init_automation = init_automation;
+    window.onAutomationChurchChange = onAutomationChurchChange;
+    window.saveAutomationSettings = saveAutomationSettings;
+    window.runAutomationsNow = runAutomationsNow;
+  })();
+</script>

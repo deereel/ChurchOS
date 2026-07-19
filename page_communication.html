@@ -1,0 +1,342 @@
+<div class="container-fluid">
+  <h2 class="mb-4">Communication</h2>
+
+  <div id="communicationChurchSelectorWrap" class="mb-3" style="display:none;">
+    <label class="form-label small">Viewing Church</label>
+    <select id="communicationChurchSelector" class="form-select" style="max-width:320px;" onchange="onCommunicationChurchChange()"></select>
+  </div>
+
+  <div class="row">
+    <div class="col-lg-7 mb-3">
+      <div class="card mb-3" id="postAnnouncementCard" style="display:none;">
+        <div class="card-body">
+          <h5 class="card-title mb-3">Post Announcement</h5>
+          <div class="mb-2">
+            <input type="text" id="announceTitle" class="form-control" placeholder="Title">
+          </div>
+          <div class="mb-2">
+            <textarea id="announceBody" class="form-control" rows="3" placeholder="Message"></textarea>
+          </div>
+          <div class="form-check mb-2">
+            <input class="form-check-input" type="checkbox" id="announceEmail">
+            <label class="form-check-label small" for="announceEmail">Also email this to every member with an email on file</label>
+          </div>
+          <button class="btn btn-primary" onclick="handlePostAnnouncement(this)">Post</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-body">
+          <h5 class="card-title mb-3">Announcements</h5>
+          <div id="announcementsList"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-lg-5 mb-3">
+      <div class="card mb-3" id="submitPrayerCard">
+        <div class="card-body">
+          <h5 class="card-title mb-3">Submit a Prayer Request</h5>
+          <textarea id="prayerRequestText" class="form-control mb-2" rows="3" placeholder="Share your prayer request..."></textarea>
+          <button class="btn btn-primary" onclick="handleSubmitPrayerRequest(this)">Submit</button>
+        </div>
+      </div>
+
+      <div class="card" id="prayerRequestsCard">
+        <div class="card-body">
+          <h5 class="card-title mb-3" id="prayerListTitle">Prayer Requests</h5>
+          <div id="prayerRequestsList"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const pageAtLoad = 'communication';
+    const PRAYER_STATUS_BADGES = { PENDING: 'secondary', PRAYED: 'info', ANSWERED: 'success' };
+
+    // Roles that can post announcements, delete announcements, see the FULL
+    // prayer request list, and mark requests Prayed/Answered — i.e. exactly
+    // the MANAGE_COMMUNICATION permission (Pastor I, Pastor II, Secretary,
+    // Super Admin). Everyone else (Treasurer, Department Leader, Member)
+    // only ever sees their own submitted prayer requests.
+    const COMM_MANAGER_ROLES = ['PASTOR', 'PASTOR_II', 'SECRETARY', 'SUPER_ADMIN'];
+    // Everyone EXCEPT the two Pastor tiers gets the "Submit a Prayer
+    // Request" box — Secretary, Treasurer, Department Leader, Member,
+    // and Super Admin can all submit their own requests.
+    const PRAYER_SUBMITTER_EXCLUDED_ROLES = ['PASTOR', 'PASTOR_II'];
+
+    function canManageComm() { return COMM_MANAGER_ROLES.indexOf(window.currentUser.role) !== -1; }
+    function canSubmitPrayer() { return PRAYER_SUBMITTER_EXCLUDED_ROLES.indexOf(window.currentUser.role) === -1; }
+
+    const S = window.__communicationState = window.__communicationState || {
+      loaded: false,
+      announcements: [],
+      prayerRequests: [],
+      selectedChurchId: null,
+      superAdminChurches: []
+    };
+
+    function isSuperAdmin() { return window.currentUser.role === 'SUPER_ADMIN'; }
+    function targetChurchId() { return isSuperAdmin() ? S.selectedChurchId : undefined; }
+
+    function init_communication() {
+      document.getElementById('postAnnouncementCard').style.display = canManageComm() ? 'block' : 'none';
+      document.getElementById('submitPrayerCard').style.display = canSubmitPrayer() ? 'block' : 'none';
+      document.getElementById('prayerListTitle').textContent = canManageComm() ? 'All Prayer Requests' : 'My Prayer Requests';
+
+      if (isSuperAdmin()) {
+        document.getElementById('communicationChurchSelectorWrap').style.display = 'block';
+        if (S.superAdminChurches.length) {
+          populateChurchSelector();
+          if (S.loaded) { renderAnnouncements(); renderPrayerRequests(); return; }
+          loadAllCommData();
+        } else {
+          loadSuperAdminChurches();
+        }
+        return;
+      }
+
+      if (S.loaded) { renderAnnouncements(); renderPrayerRequests(); return; }
+      loadAllCommData();
+    }
+
+    function loadSuperAdminChurches() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.superAdminChurches = res.data.filter(c => c.Status !== 'DELETED');
+          if (!S.selectedChurchId && S.superAdminChurches.length) S.selectedChurchId = S.superAdminChurches[0].ChurchID;
+          populateChurchSelector();
+          loadAllCommData();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetChurches(localStorage.getItem(SESSION_KEY));
+    }
+
+    function populateChurchSelector() {
+      const sel = document.getElementById('communicationChurchSelector');
+      sel.innerHTML = S.superAdminChurches.map(c => `<option value="${c.ChurchID}">${c.Name}</option>`).join('');
+      sel.value = S.selectedChurchId || '';
+    }
+
+    function onCommunicationChurchChange() {
+      S.selectedChurchId = document.getElementById('communicationChurchSelector').value;
+      S.loaded = false;
+      loadAllCommData();
+    }
+
+    function loadAllCommData() {
+      loadAnnouncements();
+      loadPrayerRequests();
+    }
+
+    function handlePostAnnouncement() {
+      const title = document.getElementById('announceTitle').value.trim();
+      const body = document.getElementById('announceBody').value.trim();
+      const sendEmail = document.getElementById('announceEmail').checked;
+      if (!title || !body) { showToast('Enter a title and message', 'danger'); return; }
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Announcement posted!');
+          document.getElementById('announceTitle').value = '';
+          document.getElementById('announceBody').value = '';
+          document.getElementById('announceEmail').checked = false;
+          loadAnnouncements();
+        })
+        .withFailureHandler(handleApiError)
+        .apiPostAnnouncement(title, body, sendEmail, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function renderAnnouncements() {
+      const container = document.getElementById('announcementsList');
+      container.innerHTML = '';
+      if (S.announcements.length === 0) {
+        container.innerHTML = '<p class="text-muted small">No announcements yet.</p>';
+        return;
+      }
+      S.announcements.forEach(a => {
+        const div = document.createElement('div');
+        div.className = 'border-bottom py-2';
+        const canDelete = canManageComm();
+        div.innerHTML = `
+          <div class="d-flex justify-content-between">
+            <strong>${a.Title}</strong>
+            <span class="text-muted small">${new Date(a.PostedAt).toLocaleDateString()}</span>
+          </div>
+          <div>${a.Body}</div>
+          <div class="text-muted small">— ${a.PostedBy}</div>
+          ${canDelete ? `<button class="btn btn-sm btn-link text-danger p-0" onclick="handleDeleteAnnouncement('${a.AnnouncementID}', this)">Delete</button>` : ''}
+        `;
+        container.appendChild(div);
+      });
+    }
+
+    function loadAnnouncements() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.announcements = res.data;
+          S.loaded = true;
+          renderAnnouncements();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetAnnouncements(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handleDeleteAnnouncement(id) {
+      if (!confirm('Delete this announcement?')) return;
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          loadAnnouncements();
+        })
+        .withFailureHandler(handleApiError)
+        .apiDeleteAnnouncement(id, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handleSubmitPrayerRequest() {
+      const text = document.getElementById('prayerRequestText').value.trim();
+      if (!text) { showToast('Write your prayer request first', 'danger'); return; }
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Prayer request submitted');
+          document.getElementById('prayerRequestText').value = '';
+          loadPrayerRequests();
+        })
+        .withFailureHandler(handleApiError)
+        .apiSubmitPrayerRequest(text, localStorage.getItem(SESSION_KEY));
+    }
+
+    function renderPrayerRequests() {
+      const canManage = canManageComm();
+      const container = document.getElementById('prayerRequestsList');
+      container.innerHTML = '';
+      if (S.prayerRequests.length === 0) {
+        container.innerHTML = '<p class="text-muted small">No prayer requests yet.</p>';
+        return;
+      }
+      S.prayerRequests.forEach(r => {
+        const div = document.createElement('div');
+        div.className = 'border-bottom py-2';
+        const badge = `<span class="badge bg-${PRAYER_STATUS_BADGES[r.Status] || 'secondary'}">${r.Status}</span>`;
+        div.innerHTML = `
+          <div class="d-flex justify-content-between">
+            <strong>${canManage ? r.MemberName : 'You'}</strong>
+            <span class="text-muted small">${new Date(r.SubmittedAt).toLocaleDateString()}</span>
+          </div>
+          <div>${r.Request}</div>
+          <div class="mt-1">${badge}</div>
+          ${canManage ? `
+            <div class="btn-group btn-group-sm mt-1">
+              <button class="btn btn-outline-info" onclick="handleUpdatePrayerStatus('${r.RequestID}', 'PRAYED', this)">Mark Prayed</button>
+              <button class="btn btn-outline-success" onclick="handleUpdatePrayerStatus('${r.RequestID}', 'ANSWERED', this)">Mark Answered</button>
+            </div>` : ''}
+        `;
+        container.appendChild(div);
+      });
+    }
+
+    function loadPrayerRequests() {
+      const call = canManageComm() ? 'apiGetPrayerRequests' : 'apiGetMyPrayerRequests';
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.prayerRequests = res.data;
+          renderPrayerRequests();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        [call](localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handleUpdatePrayerStatus(requestId, status) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          loadPrayerRequests();
+        })
+        .withFailureHandler(handleApiError)
+        .apiUpdatePrayerRequestStatus(requestId, status, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handlePostAnnouncement(btn) {
+      const title = document.getElementById('announceTitle').value.trim();
+      const body = document.getElementById('announceBody').value.trim();
+      const sendEmail = document.getElementById('announceEmail').checked;
+      if (!title || !body) { showToast('Enter a title and message', 'danger'); return; }
+
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Announcement posted!');
+          document.getElementById('announceTitle').value = '';
+          document.getElementById('announceBody').value = '';
+          document.getElementById('announceEmail').checked = false;
+          loadAnnouncements();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiPostAnnouncement(title, body, sendEmail, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handleDeleteAnnouncement(id, btn) {
+      if (!confirm('Delete this announcement?')) return;
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          loadAnnouncements();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiDeleteAnnouncement(id, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function handleSubmitPrayerRequest(btn) {
+      const text = document.getElementById('prayerRequestText').value.trim();
+      if (!text) { showToast('Write your prayer request first', 'danger'); return; }
+
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Prayer request submitted');
+          document.getElementById('prayerRequestText').value = '';
+          loadPrayerRequests();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiSubmitPrayerRequest(text, localStorage.getItem(SESSION_KEY));
+    }
+
+    function handleUpdatePrayerStatus(requestId, status, btn) {
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          loadPrayerRequests();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiUpdatePrayerRequestStatus(requestId, status, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    window.init_communication = init_communication;
+    window.onCommunicationChurchChange = onCommunicationChurchChange;
+    window.handlePostAnnouncement = handlePostAnnouncement;
+    window.handleDeleteAnnouncement = handleDeleteAnnouncement;
+    window.handleSubmitPrayerRequest = handleSubmitPrayerRequest;
+    window.handleUpdatePrayerStatus = handleUpdatePrayerStatus;
+  })();
+</script>

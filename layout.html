@@ -1,0 +1,30 @@
+<div id="appShell" class="app-shell" style="display:none;">
+
+  <?!= include('sidebar'); ?>
+  <div id="sidebarBackdrop" class="sidebar-backdrop" onclick="closeSidebar()"></div>
+
+  <div class="main-area">
+    <?!= include('navbar'); ?>
+
+    <div id="pageContent" class="page-content">
+      <!-- Active module renders here -->
+    </div>
+
+    <?!= include('footer'); ?>
+  </div>
+
+</div>
+
+<!-- Global self check-in popup — lives outside #appShell so it can overlay
+     whatever page the person currently has open. Controlled from app.html. -->
+<div id="attendancePopupOverlay" class="attendance-popup-overlay" style="display:none;">
+  <div class="attendance-popup-card">
+    <i class="bi bi-calendar-check display-4 text-primary mb-2"></i>
+    <h5 class="mb-1">Attendance is open!</h5>
+    <p class="text-muted mb-3" id="attendancePopupServiceName"></p>
+    <button class="btn btn-primary btn-lg w-100 mb-2" id="attendancePopupMarkBtn" onclick="handleAttendancePopupMark(this)">
+      <i class="bi bi-check-circle me-1"></i> Mark My Attendance
+    </button>
+    <button class="btn btn-link btn-sm text-muted" onclick="dismissAttendancePopup()">Not now</button>
+  </div>
+</div>

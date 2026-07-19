@@ -1,0 +1,476 @@
+<div class="container-fluid">
+  <h2 class="mb-4">Church Administration</h2>
+
+  <div id="churchAdminGate" style="display:none;" class="alert alert-warning">
+    Only Super Admins can manage churches.
+  </div>
+
+  <div id="churchAdminPanel" style="display:none;">
+
+    <div class="card mb-4">
+      <div class="card-body">
+        <h5 class="card-title">Create New Church</h5>
+        <div class="row g-2">
+          <div class="col-md-5">
+            <input type="text" id="newChurchName" class="form-control" placeholder="Church name">
+          </div>
+          <div class="col-md-4">
+            <select id="newChurchDenomination" class="form-select">
+              <option value="">Select denomination...</option>
+              <option>RCCG</option>
+              <option>MFM</option>
+              <option>CAC</option>
+              <option>TAC</option>
+              <option>CCC</option>
+              <option>C&S</option>
+              <option>Baptist</option>
+              <option>Catholic</option>
+              <option>Anglican</option>
+              <option>Methodist</option>
+              <option>Pentecostal</option>
+              <option>Non-denominational</option>
+              <option>Other</option>
+            </select>
+          </div>
+          <div class="col-md-3">
+            <button class="btn btn-primary w-100" onclick="handleCreateChurch(this)">Create Church</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="card mb-4">
+      <div class="card-body">
+        <h5 class="card-title mb-3">Churches</h5>
+        <table class="table table-sm">
+          <thead><tr><th>Name</th><th>Denomination</th><th>Status</th><th>Created</th><th></th></tr></thead>
+          <tbody id="churchesTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card mb-4" id="staffCard" style="display:none;">
+      <div class="card-body">
+        <h5 class="card-title" id="staffCardTitle">Staff</h5>
+
+        <div class="row g-2 mb-3">
+          <div class="col-md-3"><input type="text" id="staffName" class="form-control" placeholder="Full name"></div>
+          <div class="col-md-3"><input type="email" id="staffEmail" class="form-control" placeholder="Email"></div>
+          <div class="col-md-2"><input type="password" id="staffPassword" class="form-control" placeholder="Temp password"></div>
+          <div class="col-md-2">
+            <select id="staffRole" class="form-select">
+              <option value="PASTOR">Pastor</option>
+              <option value="PASTOR_II">Pastor II</option>
+              <option value="SECRETARY">Secretary</option>
+              <option value="TREASURER">Treasurer</option>
+              <option value="DEPARTMENT_LEADER">Department Leader</option>
+            </select>
+          </div>
+          <div class="col-md-2"><button class="btn btn-outline-primary w-100" onclick="handleAddStaff()">Add Staff</button></div>
+        </div>
+
+        <table class="table table-sm">
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead>
+          <tbody id="staffTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <h5 class="card-title mb-0">All Users</h5>
+          <input type="text" id="userSearch" class="form-control form-control-sm" style="width:220px;" placeholder="Search users..." oninput="renderAllUsers()">
+        </div>
+        <table class="table table-sm align-middle">
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Church</th><th>Status</th><th></th></tr></thead>
+          <tbody id="allUsersTableBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<div class="modal fade" id="editChurchModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Edit Church</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="editChurchId">
+        <div class="mb-2">
+          <label class="form-label small">Name</label>
+          <input type="text" id="editChurchName" class="form-control">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Denomination</label>
+          <select id="editChurchDenomination" class="form-select">
+            <option value="">Select denomination...</option>
+              <option>RCCG</option>
+              <option>MFM</option>
+              <option>CAC</option>
+              <option>TAC</option>
+              <option>CCC</option>
+              <option>C&S</option>
+              <option>Baptist</option>
+              <option>Catholic</option>
+              <option>Anglican</option>
+              <option>Methodist</option>
+              <option>Pentecostal</option>
+              <option>Non-denominational</option>
+              <option>Other</option>
+          </select>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Status</label>
+          <select id="editChurchStatus" class="form-select">
+            <option value="ACTIVE">Active</option>
+            <option value="SUSPENDED">Suspended</option>
+          </select>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-primary" onclick="saveChurchEdit()">Save</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const pageAtLoad = 'settings';
+
+    const S = window.__settingsState = window.__settingsState || {
+      loaded: false,
+      churches: [],
+      users: []
+    };
+
+    let selectedChurchId = null;
+    let allChurchesData = [];
+    let allUsersData = [];
+    let editChurchModalInstance = null;
+
+    function init_settings() {
+      if (window.currentUser.role !== 'SUPER_ADMIN') {
+        document.getElementById('churchAdminGate').style.display = 'block';
+        return;
+      }
+      editChurchModalInstance = new bootstrap.Modal(document.getElementById('editChurchModal'));
+      document.getElementById('churchAdminPanel').style.display = 'block';
+
+      if (S.loaded) {
+        allChurchesData = S.churches;
+        allUsersData = S.users;
+        renderChurches();
+        renderAllUsers();
+        return;
+      }
+
+      loadChurches();
+      loadAllUsers();
+    }
+
+    // ---------- Churches ----------
+
+    function handleCreateChurch(btn) {
+      const name = document.getElementById('newChurchName').value.trim();
+      const denomination = document.getElementById('newChurchDenomination').value;
+      if (!name) { showToast('Enter a church name', 'danger'); return; }
+      if (!denomination) { showToast('Select a denomination', 'danger'); return; }
+
+      setButtonLoading(btn, true);
+
+      google.script.run
+        .withSuccessHandler(function (response) {
+          setButtonLoading(btn, false);
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          showToast('Church created!');
+          document.getElementById('newChurchName').value = '';
+          document.getElementById('newChurchDenomination').value = '';
+          loadChurches();
+        })
+        .withFailureHandler(function (err) {
+          setButtonLoading(btn, false);
+          handleApiError(err);
+        })
+        .apiCreateChurch(name, localStorage.getItem(SESSION_KEY), denomination);
+    }
+
+    function loadChurches() {
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (currentPage !== pageAtLoad) return;
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          allChurchesData = response.data;
+          S.churches = allChurchesData;
+          S.loaded = true;
+          renderChurches();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetChurches(localStorage.getItem(SESSION_KEY));
+    }
+
+    function renderChurches() {
+      const tbody = document.getElementById('churchesTableBody');
+      tbody.innerHTML = '';
+      const statusBadge = { ACTIVE: 'success', SUSPENDED: 'warning', DELETED: 'secondary' };
+
+      allChurchesData.forEach(church => {
+        const isDeleted = church.Status === 'DELETED';
+        const row = document.createElement('tr');
+        row.innerHTML = `
+          <td>${church.Name}</td>
+          <td>${church.Denomination || '<span class="text-muted">Not set</span>'}</td>
+          <td><span class="badge bg-${statusBadge[church.Status] || 'secondary'}">${church.Status}</span></td>
+          <td>${new Date(church.CreatedAt).toLocaleDateString()}</td>
+          <td class="text-end">
+            <button class="btn btn-sm btn-outline-secondary" onclick="viewStaff('${church.ChurchID}', '${church.Name.replace(/'/g, "\\'")}')" ${isDeleted ? 'disabled' : ''}>Manage Staff</button>
+            <button class="btn btn-sm btn-outline-primary" onclick="openEditChurchModal('${church.ChurchID}')">Edit</button>
+            ${isDeleted
+              ? `<button class="btn btn-sm btn-outline-success" onclick="handleRestoreChurch('${church.ChurchID}')">Restore</button>`
+              : `<button class="btn btn-sm btn-outline-danger" onclick="handleDeleteChurch('${church.ChurchID}', '${church.Name.replace(/'/g, "\\'")}')">Delete</button>`}
+          </td>
+        `;
+        tbody.appendChild(row);
+      });
+    }
+
+    function openEditChurchModal(churchId) {
+      const church = allChurchesData.find(c => c.ChurchID === churchId);
+      if (!church) return;
+      document.getElementById('editChurchId').value = church.ChurchID;
+      document.getElementById('editChurchName').value = church.Name;
+      document.getElementById('editChurchDenomination').value = church.Denomination || '';
+      document.getElementById('editChurchStatus').value = church.Status === 'DELETED' ? 'ACTIVE' : church.Status;
+      editChurchModalInstance.show();
+    }
+
+    function saveChurchEdit() {
+      const churchId = document.getElementById('editChurchId').value;
+      const data = {
+        Name: document.getElementById('editChurchName').value.trim(),
+        Denomination: document.getElementById('editChurchDenomination').value,
+        Status: document.getElementById('editChurchStatus').value
+      };
+      if (!data.Name) { showToast('Church name is required', 'danger'); return; }
+      if (!data.Denomination) { showToast('Select a denomination', 'danger'); return; }
+
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          showToast('Church updated');
+          editChurchModalInstance.hide();
+          loadChurches();
+        })
+        .withFailureHandler(handleApiError)
+        .apiUpdateChurch(churchId, data, localStorage.getItem(SESSION_KEY));
+    }
+
+    function handleDeleteChurch(churchId, name) {
+      if (!confirm(`Delete "${name}"? Its data is kept and this can be undone with Restore.`)) return;
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          showToast('Church deleted');
+          loadChurches();
+        })
+        .withFailureHandler(handleApiError)
+        .apiDeleteChurch(churchId, localStorage.getItem(SESSION_KEY));
+    }
+
+    function handleRestoreChurch(churchId) {
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          showToast('Church restored');
+          loadChurches();
+        })
+        .withFailureHandler(handleApiError)
+        .apiUpdateChurch(churchId, { Status: 'ACTIVE' }, localStorage.getItem(SESSION_KEY));
+    }
+
+    // ---------- Per-church staff ----------
+
+    function viewStaff(churchId, churchName) {
+      selectedChurchId = churchId;
+      document.getElementById('staffCard').style.display = 'block';
+      document.getElementById('staffCardTitle').textContent = 'Staff — ' + churchName;
+      loadStaff();
+    }
+
+    function handleAddStaff() {
+      const name = document.getElementById('staffName').value.trim();
+      const email = document.getElementById('staffEmail').value.trim();
+      const password = document.getElementById('staffPassword').value;
+      const role = document.getElementById('staffRole').value;
+      if (!name || !email || !password || !selectedChurchId) { showToast('Fill in all fields', 'danger'); return; }
+
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          showToast('Staff account created!');
+          document.getElementById('staffName').value = '';
+          document.getElementById('staffEmail').value = '';
+          document.getElementById('staffPassword').value = '';
+          loadStaff();
+          loadAllUsers();
+        })
+        .withFailureHandler(handleApiError)
+        .apiCreateStaff(name, email, password, role, localStorage.getItem(SESSION_KEY), selectedChurchId);
+    }
+
+    function loadStaff() {
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          const tbody = document.getElementById('staffTableBody');
+          tbody.innerHTML = '';
+          response.data.forEach(s => {
+            const row = document.createElement('tr');
+            row.innerHTML = `<td>${s.name}</td><td>${s.email}</td><td>${s.role}</td>`;
+            tbody.appendChild(row);
+          });
+        })
+        .withFailureHandler(handleApiError)
+        .apiGetChurchStaff(selectedChurchId, localStorage.getItem(SESSION_KEY));
+    }
+
+    // ---------- All Users (cross-church) ----------
+
+    const MANAGEABLE_ROLES = ['PASTOR', 'PASTOR_II', 'SECRETARY', 'TREASURER', 'DEPARTMENT_LEADER'];
+
+    function loadAllUsers() {
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (currentPage !== pageAtLoad) return;
+          if (!response.success) { showToast(response.error, 'danger'); return; }
+          allUsersData = response.data;
+          S.users = allUsersData;
+          renderAllUsers();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetAllUsers(localStorage.getItem(SESSION_KEY));
+    }
+
+    function churchOptionsHtml(selectedChurchIdVal) {
+      let html = `<option value="">— Unassigned —</option>`;
+      allChurchesData.filter(c => c.Status !== 'DELETED').forEach(c => {
+        html += `<option value="${c.ChurchID}" ${c.ChurchID === selectedChurchIdVal ? 'selected' : ''}>${c.Name}</option>`;
+      });
+      return html;
+    }
+
+    function roleOptionsHtml(selectedRole) {
+      return MANAGEABLE_ROLES.map(r =>
+        `<option value="${r}" ${r === selectedRole ? 'selected' : ''}>${r.replace('_', ' ')}</option>`
+      ).join('');
+    }
+
+    function renderAllUsers() {
+      const query = (document.getElementById('userSearch').value || '').toLowerCase();
+      const tbody = document.getElementById('allUsersTableBody');
+      tbody.innerHTML = '';
+
+      allUsersData
+        .filter(u => u.name.toLowerCase().includes(query) || u.email.toLowerCase().includes(query))
+        .forEach(u => {
+          const row = document.createElement('tr');
+          const isSuperAdmin = u.role === 'SUPER_ADMIN';
+          const isSelf = u.userId === window.currentUser.userId;
+          const isDeleted = u.status === 'DELETED';
+
+          const roleCell = isSuperAdmin
+            ? `<span class="badge bg-dark">SUPER ADMIN</span>`
+            : `<select class="form-select form-select-sm" style="min-width:150px;" onchange="handleChangeUserRole('${u.userId}', this.value)" ${isSelf ? 'disabled' : ''}>${roleOptionsHtml(u.role)}</select>`;
+
+          const churchCell = isSuperAdmin
+            ? '—'
+            : `<select class="form-select form-select-sm" style="min-width:160px;" onchange="handleReassignUserChurch('${u.userId}', this.value)" ${isSelf ? 'disabled' : ''}>${churchOptionsHtml(u.churchId)}</select>`;
+
+          const statusBadge = isDeleted ? 'secondary' : (u.status === 'ACTIVE' ? 'success' : 'warning');
+
+          const actions = (isSuperAdmin || isSelf) ? '' : `
+            <button class="btn btn-sm btn-outline-warning" onclick="handleToggleUserStatus('${u.userId}', '${u.status}')" ${isDeleted ? 'disabled' : ''}>
+              ${u.status === 'ACTIVE' ? 'Suspend' : 'Activate'}
+            </button>
+            <button class="btn btn-sm btn-outline-danger" onclick="handleDeleteUser('${u.userId}', '${u.name.replace(/'/g, "\\'")}')" ${isDeleted ? 'disabled' : ''}>Delete</button>
+          `;
+
+          row.innerHTML = `
+            <td>${u.name}</td>
+            <td>${u.email}</td>
+            <td>${roleCell}</td>
+            <td>${churchCell}</td>
+            <td><span class="badge bg-${statusBadge}">${u.status}</span></td>
+            <td class="text-end text-nowrap">${actions}</td>
+          `;
+          tbody.appendChild(row);
+        });
+    }
+
+    function handleChangeUserRole(userId, newRole) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); loadAllUsers(); return; }
+          showToast('Role updated');
+          loadAllUsers();
+        })
+        .withFailureHandler(handleApiError)
+        .apiUpdateStaffRole(userId, newRole, localStorage.getItem(SESSION_KEY));
+    }
+
+    function handleReassignUserChurch(userId, newChurchId) {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); loadAllUsers(); return; }
+          showToast('Church reassigned');
+          loadAllUsers();
+        })
+        .withFailureHandler(handleApiError)
+        .apiReassignUserChurch(userId, newChurchId, localStorage.getItem(SESSION_KEY));
+    }
+
+    function handleToggleUserStatus(userId, currentStatus) {
+      const newStatus = currentStatus === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE';
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast(newStatus === 'ACTIVE' ? 'User activated' : 'User suspended');
+          loadAllUsers();
+        })
+        .withFailureHandler(handleApiError)
+        .apiSetStaffStatus(userId, newStatus, localStorage.getItem(SESSION_KEY));
+    }
+
+    function handleDeleteUser(userId, name) {
+      if (!confirm(`Delete ${name}'s account? They will no longer be able to log in.`)) return;
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('User deleted');
+          loadAllUsers();
+        })
+        .withFailureHandler(handleApiError)
+        .apiDeleteStaff(userId, localStorage.getItem(SESSION_KEY));
+    }
+
+    window.init_settings = init_settings;
+    window.handleCreateChurch = handleCreateChurch;
+    window.openEditChurchModal = openEditChurchModal;
+    window.saveChurchEdit = saveChurchEdit;
+    window.handleDeleteChurch = handleDeleteChurch;
+    window.handleRestoreChurch = handleRestoreChurch;
+    window.viewStaff = viewStaff;
+    window.handleAddStaff = handleAddStaff;
+    window.renderAllUsers = renderAllUsers;
+    window.handleChangeUserRole = handleChangeUserRole;
+    window.handleReassignUserChurch = handleReassignUserChurch;
+    window.handleToggleUserStatus = handleToggleUserStatus;
+    window.handleDeleteUser = handleDeleteUser;
+  })();
+</script>

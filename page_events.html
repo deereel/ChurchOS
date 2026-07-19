@@ -1,0 +1,324 @@
+<div class="container-fluid">
+  <div class="d-flex justify-content-between align-items-center mb-4">
+    <h2>Events</h2>
+    <button class="btn btn-primary" id="addEventBtn" onclick="eventOpenForm()" style="display:none;">
+      <i class="bi bi-plus-lg me-1"></i> New Event
+    </button>
+  </div>
+
+  <div id="eventsChurchSelectorWrap" class="mb-3" style="display:none;">
+    <label class="form-label small">Viewing Church</label>
+    <select id="eventsChurchSelector" class="form-select" style="max-width:320px;" onchange="onEventsChurchChange()"></select>
+  </div>
+
+  <div class="row">
+    <div class="col-lg-6 mb-3">
+      <div class="card">
+        <div class="card-body">
+          <h6 class="card-title text-muted">Upcoming</h6>
+          <div id="eventsUpcomingList"></div>
+        </div>
+      </div>
+    </div>
+    <div class="col-lg-6 mb-3">
+      <div class="card">
+        <div class="card-body">
+          <h6 class="card-title text-muted">Past</h6>
+          <div id="eventsPastList"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal fade" id="eventModal" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title" id="eventModalTitle">New Event</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="eventFormId">
+        <div class="mb-2">
+          <label class="form-label small">Title</label>
+          <input type="text" id="eventFormTitle" class="form-control" placeholder="e.g. Youth Conference">
+        </div>
+        <div class="row g-2 mb-2">
+          <div class="col-md-6">
+            <label class="form-label small">Date</label>
+            <input type="date" id="eventFormDate" class="form-control">
+          </div>
+          <div class="col-md-6">
+            <label class="form-label small">Time</label>
+            <input type="time" id="eventFormTime" class="form-control">
+          </div>
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Location</label>
+          <input type="text" id="eventFormLocation" class="form-control" placeholder="e.g. Main Auditorium">
+        </div>
+        <div class="mb-2">
+          <label class="form-label small">Description</label>
+          <textarea id="eventFormDescription" class="form-control" rows="3"></textarea>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>
+        <button class="btn btn-primary" onclick="eventSaveForm(this)">Save Event</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const pageAtLoad = 'events';
+
+    const S = window.__eventsState = window.__eventsState || {
+      loaded: false,
+      eventsData: [],
+      selectedChurchId: null,
+      superAdminChurches: []
+    };
+
+    let eventsData = [];
+    let eventModalInstance = null;
+    let canManageEvents = false;
+
+    function isSuperAdmin() { return window.currentUser.role === 'SUPER_ADMIN'; }
+    function targetChurchId() { return isSuperAdmin() ? S.selectedChurchId : undefined; }
+
+    function init_events() {
+      eventModalInstance = new bootstrap.Modal(document.getElementById('eventModal'));
+
+      canManageEvents = ['PASTOR', 'PASTOR_II', 'SECRETARY', 'SUPER_ADMIN'].indexOf(window.currentUser.role) !== -1;
+      document.getElementById('addEventBtn').style.display = canManageEvents ? '' : 'none';
+
+      if (isSuperAdmin()) {
+        document.getElementById('eventsChurchSelectorWrap').style.display = 'block';
+        if (S.superAdminChurches.length) {
+          populateChurchSelector();
+          if (S.loaded) { eventsData = S.eventsData; renderLists(); return; }
+          loadEvents();
+        } else {
+          loadSuperAdminChurches();
+        }
+        return;
+      }
+
+      if (S.loaded) { eventsData = S.eventsData; renderLists(); return; }
+      loadEvents();
+    }
+
+    function loadSuperAdminChurches() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          S.superAdminChurches = res.data.filter(c => c.Status !== 'DELETED');
+          if (!S.selectedChurchId && S.superAdminChurches.length) S.selectedChurchId = S.superAdminChurches[0].ChurchID;
+          populateChurchSelector();
+          loadEvents();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetChurches(localStorage.getItem(SESSION_KEY));
+    }
+
+    function populateChurchSelector() {
+      const sel = document.getElementById('eventsChurchSelector');
+      sel.innerHTML = S.superAdminChurches.map(c => `<option value="${c.ChurchID}">${c.Name}</option>`).join('');
+      sel.value = S.selectedChurchId || '';
+    }
+
+    function onEventsChurchChange() {
+      S.selectedChurchId = document.getElementById('eventsChurchSelector').value;
+      S.loaded = false;
+      loadEvents();
+    }
+
+    function loadEvents() {
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          eventsData = res.data;
+          S.eventsData = eventsData;
+          S.loaded = true;
+          renderLists();
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetEvents(localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function renderLists() {
+      const todayStr = new Date().toISOString().split('T')[0];
+      const upcoming = eventsData.filter(e => e.Date >= todayStr);
+      const past = eventsData.filter(e => e.Date < todayStr).sort((a, b) => b.Date.localeCompare(a.Date));
+
+      document.getElementById('eventsUpcomingList').innerHTML = upcoming.length
+        ? upcoming.map(eventItemHtml).join('')
+        : '<p class="text-muted small mb-0">No upcoming events.</p>';
+
+      document.getElementById('eventsPastList').innerHTML = past.length
+        ? past.map(eventItemHtml).join('')
+        : '<p class="text-muted small mb-0">No past events yet.</p>';
+    }
+
+    function eventItemHtml(e) {
+      const actions = canManageEvents ? `
+        <button class="btn btn-sm btn-outline-secondary" onclick="eventOpenForm('${e.EventID}')"><i class="bi bi-pencil"></i></button>
+        <button class="btn btn-sm btn-outline-danger" onclick="eventConfirmDelete('${e.EventID}', this)"><i class="bi bi-trash"></i></button>
+      ` : '';
+
+      return `
+        <div class="border-bottom py-2">
+          <div class="d-flex justify-content-between align-items-start">
+            <div>
+              <div class="fw-semibold">${e.Title}</div>
+              <div class="text-muted small">${e.Date}${e.Time ? ' — ' + e.Time : ''}${e.Location ? ' — ' + e.Location : ''}</div>
+              ${e.Description ? `<div class="small mt-1">${e.Description}</div>` : ''}
+            </div>
+            <div class="text-nowrap ms-2">${actions}</div>
+          </div>
+        </div>`;
+    }
+
+    function eventOpenForm(eventId) {
+      if (!canManageEvents) return;
+
+      document.getElementById('eventFormId').value = '';
+      document.getElementById('eventFormTitle').value = '';
+      document.getElementById('eventFormDate').value = '';
+      document.getElementById('eventFormTime').value = '';
+      document.getElementById('eventFormLocation').value = '';
+      document.getElementById('eventFormDescription').value = '';
+      document.getElementById('eventModalTitle').textContent = 'New Event';
+
+      if (eventId) {
+        const e = eventsData.find(x => x.EventID === eventId);
+        if (e) {
+          document.getElementById('eventFormId').value = e.EventID;
+          document.getElementById('eventFormTitle').value = e.Title;
+          document.getElementById('eventFormDate').value = e.Date;
+          document.getElementById('eventFormTime').value = e.Time || '';
+          document.getElementById('eventFormLocation').value = e.Location || '';
+          document.getElementById('eventFormDescription').value = e.Description || '';
+          document.getElementById('eventModalTitle').textContent = 'Edit Event';
+        }
+      }
+      eventModalInstance.show();
+    }
+
+    function eventSaveForm() {
+      const eventId = document.getElementById('eventFormId').value;
+      const data = {
+        Title: document.getElementById('eventFormTitle').value.trim(),
+        Date: document.getElementById('eventFormDate').value,
+        Time: document.getElementById('eventFormTime').value,
+        Location: document.getElementById('eventFormLocation').value.trim(),
+        Description: document.getElementById('eventFormDescription').value.trim()
+      };
+
+      if (!data.Title) { showToast('Title is required', 'danger'); return; }
+      if (!data.Date) { showToast('Date is required', 'danger'); return; }
+
+      const token = localStorage.getItem(SESSION_KEY);
+      if (eventId) {
+        google.script.run
+          .withSuccessHandler(function (res) {
+            if (!res.success) { showToast(res.error, 'danger'); return; }
+            showToast('Event updated');
+            eventModalInstance.hide();
+            loadEvents();
+          })
+          .withFailureHandler(handleApiError)
+          .apiUpdateEvent(eventId, data, token, targetChurchId());
+      } else {
+        google.script.run
+          .withSuccessHandler(function (res) {
+            if (!res.success) { showToast(res.error, 'danger'); return; }
+            showToast('Event created');
+            eventModalInstance.hide();
+            loadEvents();
+          })
+          .withFailureHandler(handleApiError)
+          .apiCreateEvent(data, token, targetChurchId());
+      }
+    }
+
+    function eventConfirmDelete(eventId) {
+      if (!canManageEvents) return;
+      if (!confirm('Delete this event?')) return;
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Event deleted');
+          loadEvents();
+        })
+        .withFailureHandler(handleApiError)
+        .apiDeleteEvent(eventId, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    function eventSaveForm(btn) {
+      const eventId = document.getElementById('eventFormId').value;
+      const data = {
+        Title: document.getElementById('eventFormTitle').value.trim(),
+        Date: document.getElementById('eventFormDate').value,
+        Time: document.getElementById('eventFormTime').value,
+        Location: document.getElementById('eventFormLocation').value.trim(),
+        Description: document.getElementById('eventFormDescription').value.trim()
+      };
+
+      if (!data.Title) { showToast('Title is required', 'danger'); return; }
+      if (!data.Date) { showToast('Date is required', 'danger'); return; }
+
+      setButtonLoading(btn, true);
+      const token = localStorage.getItem(SESSION_KEY);
+      if (eventId) {
+        google.script.run
+          .withSuccessHandler(function (res) {
+            setButtonLoading(btn, false);
+            if (!res.success) { showToast(res.error, 'danger'); return; }
+            showToast('Event updated');
+            eventModalInstance.hide();
+            loadEvents();
+          })
+          .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+          .apiUpdateEvent(eventId, data, token, targetChurchId());
+      } else {
+        google.script.run
+          .withSuccessHandler(function (res) {
+            setButtonLoading(btn, false);
+            if (!res.success) { showToast(res.error, 'danger'); return; }
+            showToast('Event created');
+            eventModalInstance.hide();
+            loadEvents();
+          })
+          .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+          .apiCreateEvent(data, token, targetChurchId());
+      }
+    }
+
+    function eventConfirmDelete(eventId, btn) {
+      if (!canManageEvents) return;
+      if (!confirm('Delete this event?')) return;
+      setButtonLoading(btn, true);
+      google.script.run
+        .withSuccessHandler(function (res) {
+          setButtonLoading(btn, false);
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Event deleted');
+          loadEvents();
+        })
+        .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+        .apiDeleteEvent(eventId, localStorage.getItem(SESSION_KEY), targetChurchId());
+    }
+
+    window.init_events = init_events;
+    window.onEventsChurchChange = onEventsChurchChange;
+    window.eventOpenForm = eventOpenForm;
+    window.eventSaveForm = eventSaveForm;
+    window.eventConfirmDelete = eventConfirmDelete;
+  })();
+</script>

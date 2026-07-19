@@ -1,0 +1,108 @@
+<div class="container-fluid">
+  <h2 class="mb-4">My Profile</h2>
+
+  <div id="profileGate" class="alert alert-warning" style="display:none;"></div>
+
+  <div class="row" id="profileContent" style="display:none;">
+    <div class="col-lg-6">
+      <div class="card">
+        <div class="card-body">
+          <div class="mb-3">
+            <label class="form-label small text-muted">Full Name</label>
+            <div id="profileName" class="fw-semibold"></div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small text-muted">Email</label>
+            <div id="profileEmail" class="fw-semibold"></div>
+          </div>
+          <div class="mb-3">
+            <label class="form-label small text-muted">Role</label>
+            <div><span id="profileRole" class="badge bg-secondary"></span></div>
+          </div>
+          <hr>
+          <div class="mb-3">
+            <label class="form-label small">Phone</label>
+            <input type="text" id="profilePhone" class="form-control">
+          </div>
+          <div class="mb-3">
+            <label class="form-label small">Date of Birth</label>
+            <input type="date" id="profileDob" class="form-control">
+          </div>
+          <button class="btn btn-primary" onclick="saveProfile()">Save Changes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    const pageAtLoad = 'profile';
+
+    const S = window.__profileState = window.__profileState || {
+      loaded: false,
+      data: null
+    };
+
+    function init_profile() {
+      document.getElementById('profileGate').style.display = 'none';
+
+      if (S.loaded && S.data) {
+        renderProfile(S.data);
+        return;
+      }
+
+      fetchProfile();
+    }
+
+    function fetchProfile() {
+      document.getElementById('profileContent').style.display = 'none';
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (currentPage !== pageAtLoad) return;
+          if (!res.success) {
+            document.getElementById('profileGate').textContent = res.error;
+            document.getElementById('profileGate').style.display = 'block';
+            return;
+          }
+          S.data = res.data;
+          S.loaded = true;
+          renderProfile(res.data);
+        })
+        .withFailureHandler(function (err) { if (currentPage !== pageAtLoad) return; handleApiError(err); })
+        .apiGetMyProfile(localStorage.getItem(SESSION_KEY));
+    }
+
+    function renderProfile(m) {
+      document.getElementById('profileName').textContent = m.Name;
+      document.getElementById('profileEmail').textContent = m.Email || '—';
+      document.getElementById('profileRole').textContent = window.currentUser.role.replace('_', ' ');
+      document.getElementById('profilePhone').value = m.Phone || '';
+      document.getElementById('profileDob').value = m.DateOfBirth || '';
+      document.getElementById('profileContent').style.display = 'flex';
+    }
+
+    function saveProfile() {
+      const data = {
+        Phone: document.getElementById('profilePhone').value.trim(),
+        DateOfBirth: document.getElementById('profileDob').value
+      };
+
+      google.script.run
+        .withSuccessHandler(function (res) {
+          if (!res.success) { showToast(res.error, 'danger'); return; }
+          showToast('Profile updated');
+          if (S.data) {
+            S.data.Phone = data.Phone;
+            S.data.DateOfBirth = data.DateOfBirth;
+          }
+        })
+        .withFailureHandler(handleApiError)
+        .apiUpdateMyProfile(data, localStorage.getItem(SESSION_KEY));
+    }
+
+    window.init_profile = init_profile;
+    window.saveProfile = saveProfile;
+  })();
+</script>

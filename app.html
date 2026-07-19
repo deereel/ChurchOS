@@ -1,0 +1,248 @@
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.7/dist/js/bootstrap.bundle.min.js"></script>
+
+<script>
+  const pageCache = {};
+  const LAST_PAGE_KEY = 'churchos_lastPage';
+  let currentPage = null;
+
+  document.addEventListener('DOMContentLoaded', () => {
+    checkExistingSession();
+  });
+
+  function initAppShell() {
+    const roleKey = 'pages_' + (window.currentUser.role || 'unknown');
+    const cached = cacheGetJSON(roleKey);
+
+    if (cached) {
+      // Instant start — no round trip to Apps Script for the page shells.
+      Object.assign(pageCache, cached);
+      document.getElementById('appShell').style.display = 'flex';
+      const lastPage = localStorage.getItem(LAST_PAGE_KEY);
+      const startPage = (lastPage && pageCache[lastPage]) ? lastPage : 'dashboard';
+      switchPage(startPage);
+      startAttendancePolling();
+      prefetchFullBibleDefault();
+
+      // Quietly refresh in the background so any code changes you deploy
+      // reach the user on their NEXT login, without slowing down this one.
+      google.script.run
+        .withSuccessHandler(function (response) {
+          if (response && response.success) cacheSetJSON(roleKey, response.data);
+        })
+        .withFailureHandler(function () {})
+        .getAllPages(localStorage.getItem(SESSION_KEY));
+      return;
+    }
+
+    google.script.run
+      .withSuccessHandler(function (response) { onPagesLoaded(response, roleKey); })
+      .withFailureHandler(handleApiError)
+      .getAllPages(localStorage.getItem(SESSION_KEY));
+  }
+
+  function onPagesLoaded(response, roleKey) {
+    if (!response.success) { handleApiError(response.error); return; }
+    Object.assign(pageCache, response.data);
+    cacheSetJSON(roleKey, response.data);
+    document.getElementById('appShell').style.display = 'flex';
+
+    const lastPage = localStorage.getItem(LAST_PAGE_KEY);
+    const startPage = (lastPage && pageCache[lastPage]) ? lastPage : 'dashboard';
+    switchPage(startPage);
+    startAttendancePolling();
+    prefetchFullBibleDefault();
+  }
+
+  function switchPage(pageKey) {
+    if (!pageCache[pageKey]) {
+      showToast("You don't have access to that page.", 'danger');
+      return;
+    }
+
+    const container = document.getElementById('pageContent');
+    container.innerHTML = pageCache[pageKey];
+    container.classList.remove('fade-in');
+    void container.offsetWidth;
+    container.classList.add('fade-in');
+
+    document.querySelectorAll('.sidebar [data-page]').forEach(el => {
+      el.classList.toggle('active', el.dataset.page === pageKey);
+    });
+
+    currentPage = pageKey;
+    localStorage.setItem(LAST_PAGE_KEY, pageKey);
+
+    container.querySelectorAll('script').forEach(oldScript => {
+      const newScript = document.createElement('script');
+      if (oldScript.src) {
+        newScript.src = oldScript.src;
+      } else {
+        newScript.textContent = oldScript.textContent;
+      }
+      oldScript.replaceWith(newScript);
+    });
+
+    const initFn = window['init_' + pageKey];
+    if (typeof initFn === 'function') initFn();
+
+    // Sidebar is an off-canvas overlay on mobile — close it after navigating
+    closeSidebar();
+  }
+
+  function toggleSidebar() {
+    document.querySelector('.sidebar').classList.toggle('sidebar-open');
+    document.getElementById('sidebarBackdrop').classList.toggle('show');
+  }
+
+  function closeSidebar() {
+    const sidebar = document.querySelector('.sidebar');
+    const backdrop = document.getElementById('sidebarBackdrop');
+    if (sidebar) sidebar.classList.remove('sidebar-open');
+    if (backdrop) backdrop.classList.remove('show');
+  }
+
+  // ---------- Global attendance self check-in popup ----------
+  // Polls in the background (member accounts only) so a popup can appear
+  // on whatever page the person currently has open the moment a Secretary
+  // opens an attendance window — no need for them to be on the Attendance
+  // tab at all.
+  let attendancePollTimerId = null;
+  let attendanceDismissedWindowId = null;
+  let attendancePopupWindowId = null;
+  let attendancePopupServiceId = null;
+
+  function startAttendancePolling() {
+    if (!window.currentUser || window.currentUser.role !== 'MEMBER') return;
+    if (attendancePollTimerId) return;
+    checkAttendanceWindow();
+    attendancePollTimerId = setInterval(checkAttendanceWindow, 20000);
+  }
+
+  function stopAttendancePolling() {
+    if (attendancePollTimerId) {
+      clearInterval(attendancePollTimerId);
+      attendancePollTimerId = null;
+    }
+    attendanceDismissedWindowId = null;
+    attendancePopupWindowId = null;
+    attendancePopupServiceId = null;
+  }
+
+  function checkAttendanceWindow() {
+    google.script.run
+      .withSuccessHandler(function (res) {
+        const overlay = document.getElementById('attendancePopupOverlay');
+        if (!overlay) return;
+
+        // Guard #1: no window open, call failed, or member already
+        // checked in for this exact service — never show the popup.
+        if (!res || !res.success || !res.data || res.data.alreadyMarked) {
+          overlay.style.display = 'none';
+          attendancePopupWindowId = null;
+          attendancePopupServiceId = null;
+          return;
+        }
+
+        const win = res.data;
+
+        // Guard #2: they already tapped "Not now" for this specific window.
+        if (win.windowId === attendanceDismissedWindowId) return;
+
+        attendancePopupWindowId = win.windowId;
+        attendancePopupServiceId = win.serviceId;
+        document.getElementById('attendancePopupServiceName').textContent = win.serviceName + ' — tap below to check in';
+        overlay.style.display = 'flex';
+      })
+      .withFailureHandler(function () {})
+      .apiGetActiveAttendanceWindow(localStorage.getItem(SESSION_KEY));
+  }
+
+  function handleAttendancePopupMark(btn) {
+    if (!attendancePopupServiceId) return;
+    setButtonLoading(btn, true);
+
+    google.script.run
+      .withSuccessHandler(function (res) {
+        setButtonLoading(btn, false);
+        if (!res.success) { showToast(res.error, 'danger'); return; }
+        showToast('Attendance marked — thank you!');
+        document.getElementById('attendancePopupOverlay').style.display = 'none';
+        if (currentPage === 'attendance' && typeof window.refreshMemberAttendance === 'function') {
+          window.refreshMemberAttendance();
+        }
+      })
+      .withFailureHandler(function (err) { setButtonLoading(btn, false); handleApiError(err); })
+      .apiSelfMarkAttendance(attendancePopupServiceId, localStorage.getItem(SESSION_KEY));
+  }
+
+  function dismissAttendancePopup() {
+    attendanceDismissedWindowId = attendancePopupWindowId;
+    const overlay = document.getElementById('attendancePopupOverlay');
+    if (overlay) overlay.style.display = 'none';
+  }
+
+  const FULL_BIBLE_DEFAULT_TRANSLATION = 'KJV';
+
+  // Preloads the entire KJV translation into IndexedDB + memory, one book
+  // at a time (66 small calls instead of one giant call), so we never risk
+  // Apps Script's 6-minute execution limit. Runs quietly in the background —
+  // never blocks login or page navigation. Each book is saved to IndexedDB
+  // as soon as it arrives, so a partial prefetch (tab closed early, etc.)
+  // still leaves every book fetched so far cached for next time.
+  function prefetchFullBibleDefault() {
+    window.__fullBibleCache = window.__fullBibleCache || {};
+    window.__fullBibleCache[FULL_BIBLE_DEFAULT_TRANSLATION] =
+      window.__fullBibleCache[FULL_BIBLE_DEFAULT_TRANSLATION] || { translationCode: FULL_BIBLE_DEFAULT_TRANSLATION, books: {} };
+
+    if (!idbSupported()) return; // very old browser — chapters still load individually on demand
+
+    const cachedIndex = cacheGetJSON('bible_index');
+    if (cachedIndex) {
+      startBookByBookPrefetch(cachedIndex);
+      return;
+    }
+
+    google.script.run
+      .withSuccessHandler(function (res) {
+        if (!res || !res.success) return;
+        cacheSetJSON('bible_index', res.data);
+        startBookByBookPrefetch(res.data);
+      })
+      .withFailureHandler(function () { /* non-critical — chapters still load individually */ })
+      .apiGetBibleIndex(localStorage.getItem(SESSION_KEY));
+  }
+
+  function startBookByBookPrefetch(indexData) {
+    const bookNames = indexData.books.map(b => b.name);
+    const progress = window.__fullBibleCache[FULL_BIBLE_DEFAULT_TRANSLATION];
+
+    let i = 0;
+    function fetchNextBook() {
+      if (i >= bookNames.length) return; // every book now in memory for this session
+      const bookName = bookNames[i];
+      i++;
+
+      if (progress.books[bookName]) { fetchNextBook(); return; }
+
+      idbGetBook(FULL_BIBLE_DEFAULT_TRANSLATION, bookName).then(function (cachedBook) {
+        if (cachedBook) {
+          progress.books[bookName] = cachedBook;
+          fetchNextBook();
+          return;
+        }
+
+        google.script.run
+          .withSuccessHandler(function (res) {
+            if (res && res.success) {
+              progress.books[bookName] = res.data.chapters;
+              idbSetBook(FULL_BIBLE_DEFAULT_TRANSLATION, bookName, res.data.chapters); // fire-and-forget
+            }
+            fetchNextBook();
+          })
+          .withFailureHandler(function () { fetchNextBook(); }) // skip a failed book, keep going
+          .apiGetFullBibleBook(FULL_BIBLE_DEFAULT_TRANSLATION, bookName, localStorage.getItem(SESSION_KEY));
+      });
+    }
+    fetchNextBook();
+  }
+</script>
